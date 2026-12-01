@@ -426,23 +426,99 @@ public static class RenderGraphBuilder
 
     public static async Task ExportAsync(VideoProject p, ExportSettings e, string output, IProgress<double>? progress, CancellationToken ct)
     {
-        var g = Build(p, new RenderRequest
-        {
-            RangeStart = e.RangeStart, RangeEnd = e.RangeEnd, ScaleFactor = e.ScaleFactor,
-            IncludeVideo = !e.IsAudioOnly, IncludeAudio = e.Container != "gif",
-        });
+        double start = Math.Max(0, e.RangeStart);
+        double end = Math.Min(p.Duration, e.RangeEnd);
         string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!,
             $".podcast-{Guid.NewGuid():N}{Path.GetExtension(output)}");
         try
         {
-            await RunRenderAsync(ExportArgs(g, e, temporary), g, progress, ct).ConfigureAwait(false);
+            if (ClipCount(p, start, end) > 48)
+                await ExportInBatchesAsync(p, e, temporary, start, end, progress, ct).ConfigureAwait(false);
+            else
+            {
+                var graph = Build(p, ExportRequest(e, start, end));
+                try { await RunRenderAsync(ExportArgs(graph, e, temporary), graph, progress, ct).ConfigureAwait(false); }
+                finally { DeleteDirectory(graph.WorkDir); }
+            }
             File.Move(temporary, output, true);
         }
-        finally
+        finally { try { File.Delete(temporary); } catch (IOException) { } }
+    }
+
+    private static RenderRequest ExportRequest(ExportSettings settings, double start, double end) => new()
+    {
+        RangeStart = start, RangeEnd = end, ScaleFactor = settings.ScaleFactor,
+        IncludeVideo = !settings.IsAudioOnly, IncludeAudio = settings.Container != "gif",
+    };
+
+    private static int ClipCount(VideoProject project, double start, double end) =>
+        project.Tracks.Where(t => t.Kind != TrackKind.Text)
+            .Sum(t => t.Clips.Count(c => c.Start < end && c.End > start));
+
+    private static async Task ExportInBatchesAsync(VideoProject project, ExportSettings settings, string output,
+        double start, double end, IProgress<double>? progress, CancellationToken ct)
+    {
+        var folder = AppPaths.NewTempDir();
+        try
         {
-            try { File.Delete(temporary); } catch (IOException) { }
-            try { Directory.Delete(g.WorkDir, true); } catch (IOException) { }
+            var list = new List<string> { "ffconcat version 1.0" };
+            RenderGraph? sample = null;
+            double cursor = start;
+            while (cursor < end - 0.00001)
+            {
+                double next = Math.Min(cursor + 120, end);
+                double fps = Math.Max(1, project.Fps);
+                while (ClipCount(project, cursor, next) > 48 && next - cursor > 0.5)
+                {
+                    double midpoint = (next - cursor) / 2;
+                    double aligned = Math.Floor(midpoint * fps) / fps;
+                    next = cursor + (aligned > 0 ? aligned : midpoint);
+                }
+                if (ClipCount(project, cursor, next) > 96)
+                    throw new InvalidOperationException("Zu viele gleichzeitig überlappende Clips. Verteile sie auf der Timeline.");
+                var graph = Build(project, ExportRequest(settings, cursor, next));
+                sample ??= graph;
+                var file = $"part-{list.Count:0000}.mkv";
+                var args = new List<string> { "-y", "-filter_complex_threads", "2" };
+                args.AddRange(graph.InputArgs);
+                args.AddRange(new[] { "-filter_complex", graph.FilterComplex });
+                if (graph.VideoLabel != null)
+                    args.AddRange(new[] { "-map", $"[{graph.VideoLabel}]", "-c:v", "ffv1", "-threads", "2" });
+                if (graph.AudioLabel != null)
+                    args.AddRange(new[] { "-map", $"[{graph.AudioLabel}]", "-c:a", "pcm_s24le" });
+                args.AddRange(new[] { "-t", F(graph.Duration), Path.Combine(folder, file) });
+                try { await RunRenderAsync(args, graph, null, ct).ConfigureAwait(false); }
+                finally { DeleteDirectory(graph.WorkDir); }
+                list.Add("file " + file);
+                list.Add("duration " + F(next - cursor));
+                cursor = next;
+                progress?.Report(0.75 * (cursor - start) / (end - start));
+            }
+
+            var format = sample ?? throw new InvalidOperationException("Die Timeline ist leer.");
+            var playlist = Path.Combine(folder, "episode.ffconcat");
+            File.WriteAllLines(playlist, list, new UTF8Encoding(false));
+            var final = new RenderGraph
+            {
+                WorkDir = folder, Duration = end - start, Width = format.Width, Height = format.Height, Fps = format.Fps,
+                VideoLabel = format.VideoLabel, AudioLabel = format.AudioLabel,
+                FilterComplex = string.Join(";", new[]
+                {
+                    format.VideoLabel == null ? null : $"[0:v]null[{format.VideoLabel}]",
+                    format.AudioLabel == null ? null : $"[0:a]anull[{format.AudioLabel}]",
+                }.Where(line => line != null)),
+            };
+            final.InputArgs.AddRange(new[] { "-f", "concat", "-safe", "1", "-i", playlist });
+            var finalProgress = progress == null ? null : new Progress<double>(value => progress.Report(0.75 + 0.25 * value));
+            await RunRenderAsync(ExportArgs(final, settings, output), final, finalProgress, ct).ConfigureAwait(false);
+            progress?.Report(1);
         }
+        finally { DeleteDirectory(folder); }
+    }
+
+    private static void DeleteDirectory(string path)
+    {
+        try { Directory.Delete(path, true); } catch (IOException) { }
     }
 
     public static async Task<string> RenderPreviewAsync(VideoProject p, double from, double length, double scale, IProgress<double>? progress, CancellationToken ct)
@@ -463,17 +539,27 @@ public static class RenderGraphBuilder
         }
     }
 
-    private static Task RunRenderAsync(List<string> args, RenderGraph graph, IProgress<double>? progress, CancellationToken ct)
+    private static async Task RunRenderAsync(List<string> args, RenderGraph graph, IProgress<double>? progress, CancellationToken ct)
     {
         int index = args.IndexOf("-filter_complex");
-        if (index >= 0)
+        if (index >= 0 && args.Sum(arg => arg.Length + 3) > 22000)
         {
             var script = Path.Combine(graph.WorkDir, "graph.txt");
             File.WriteAllText(script, args[index + 1], new UTF8Encoding(false));
-            args[index] = "-filter_complex_script";
+            args[index] = "-/filter_complex";
             args[index + 1] = script;
+            try
+            {
+                await Ffmpeg.RunWithProgressAsync(args, graph.Duration, progress, ct, graph.WorkDir).ConfigureAwait(false);
+                return;
+            }
+            catch (FfmpegException ex) when (ex.Message.Contains("Unrecognized option '/filter_complex'", StringComparison.Ordinal))
+            {
+                // Older FFmpeg builds use the dedicated script switch.
+                args[index] = "-filter_complex_script";
+            }
         }
-        return Ffmpeg.RunWithProgressAsync(args, graph.Duration, progress, ct, graph.WorkDir);
+        await Ffmpeg.RunWithProgressAsync(args, graph.Duration, progress, ct, graph.WorkDir).ConfigureAwait(false);
     }
 
     public static async Task<string> RenderAudioAsync(VideoProject p, int sampleRate, int channels, IProgress<double>? progress, CancellationToken ct)

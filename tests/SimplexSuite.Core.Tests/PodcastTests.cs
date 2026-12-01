@@ -88,6 +88,30 @@ public sealed class PodcastTests
     }
 
     [Fact]
+    public async Task DenseCutsExportThroughBatches()
+    {
+        if (!Ffmpeg.IsAvailable) return;
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "sine.wav");
+            await PodcastMedia.RunAsync(new[] { "-f", "lavfi", "-i", "sine=f=430:r=48000:d=1", path }, default);
+            var project = new PodcastProject();
+            var track = project.TrackFor("mic:a", "Maurice", TrackKind.Audio);
+            var source = new MediaInfo { Duration = 0.08, HasAudio = true, Kind = MediaKind.Audio };
+            for (int i = 0; i < 53; i++)
+                project.AddMedia(track, path, "Ausschnitt", source, i * 0.1);
+            var wave = Path.Combine(root, "dicht.wav");
+            await RenderGraphBuilder.ExportAsync(project.Timeline, new ExportSettings { Container = "wav" }, wave, null, default);
+            var samples = await AudioIO.DecodeAsync(wave, 48000, 1);
+            Assert.InRange(samples.Length, 253000, 254000);
+            Assert.True(samples.Skip(251000).Take(1000).Max() > 0.03);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task MicrophoneBleedReductionPreservesOriginalAndQuietsSecondaryTrack()
     {
         if (!Ffmpeg.IsAvailable) return;
