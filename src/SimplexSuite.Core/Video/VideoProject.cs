@@ -91,6 +91,7 @@ public sealed class Clip
 
     // Audio
     public double Volume { get; set; } = 1;
+    public string? SoundPreset { get; set; }
     public double AudioFadeIn { get; set; }
     public double AudioFadeOut { get; set; }
     public bool MuteAudio { get; set; }

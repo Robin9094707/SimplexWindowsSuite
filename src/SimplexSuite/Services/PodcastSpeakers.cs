@@ -26,7 +26,7 @@ internal static class PodcastSpeakers
         return File.Exists(path) && new FileInfo(path).Length == model.Size;
     }
 
-    private static async Task InstallModelsAsync(CancellationToken ct)
+    public static async Task InstallModelsAsync(CancellationToken ct)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(8) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("LassMalQuatschen");
@@ -50,7 +50,7 @@ internal static class PodcastSpeakers
         int speakers, IProgress<double> progress, CancellationToken ct)
     {
         if (length > 3600) throw new InvalidOperationException("Teile Clips von mehr als einer Stunde vor der Sprechererkennung.");
-        await InstallModelsAsync(ct);
+        if (!ModelsInstalled) throw new InvalidOperationException("Installiere zuerst die lokalen Sprechermodelle in den Einstellungen.");
         var wav = AppPaths.NewTempFile(".wav");
         try
         {

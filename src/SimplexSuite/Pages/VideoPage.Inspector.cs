@@ -157,6 +157,22 @@ public sealed partial class VideoPage
             Num(au, "Ausblenden", "s", 0, 30, 0.05, () => clip.AudioFadeOut, v => clip.AudioFadeOut = v);
             Toggle(au, "Ton stumm", () => clip.MuteAudio, v => clip.MuteAudio = v);
             Toggle(au, "Rauschunterdrückung", () => clip.Denoise, v => clip.Denoise = v);
+            var effects = new ComboBox { MinWidth = 135 };
+            foreach (var (id, name) in new[] { ("", "Original"), ("radio", "Radio / Telefon"),
+                ("warm", "Wärmerer Bass"), ("soft", "Gedämpft") })
+                effects.Items.Add(new ComboBoxItem { Tag = id, Content = name });
+            effects.SelectedItem = effects.Items.OfType<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, clip.SoundPreset)) ?? effects.Items[0];
+            effects.SelectionChanged += (_, _) =>
+            {
+                if (effects.SelectedItem is not ComboBoxItem { Tag: string selected }) return;
+                PushUndo();
+                clip.SoundPreset = selected.Length == 0 ? null : selected;
+                Changed(clip, false);
+            };
+            au.Items.Add(new SettingsCard { Header = "Klangprofil", Content = effects });
+            var audition = new Button { Content = "Clip anhören" };
+            audition.Click += async (_, _) => await ListenAsync(clip.Start, clip.End, track.Id, clip.Id);
+            au.Items.Add(new SettingsCard { Header = "Vorhören", Content = audition });
             InspectorHost.Children.Add(au);
         }
 

@@ -226,6 +226,14 @@ public static class RenderGraphBuilder
             f.Add("equalizer=f=3200:t=o:w=1:g=2.5");
             f.Add("acompressor=threshold=0.16:ratio=2.5:attack=10:release=100:makeup=1.25");
         }
+        var preset = c.SoundPreset switch
+        {
+            "radio" => "highpass=f=420,lowpass=f=3100,acompressor=threshold=0.11:ratio=3:attack=8:release=65",
+            "warm" => "equalizer=f=145:t=o:w=1.5:g=4,lowpass=f=10000",
+            "soft" => "highpass=f=95,lowpass=f=4100",
+            _ => null,
+        };
+        if (preset != null) f.Add(preset);
         double vol = Math.Max(0, c.Volume * t.Volume);
         if (Math.Abs(vol - 1) > 1e-4) f.Add($"volume={F(vol)}");
         if (c.AudioFadeIn > o + 0.0001)
@@ -524,9 +532,9 @@ public static class RenderGraphBuilder
         try { Directory.Delete(path, true); } catch (IOException) { }
     }
 
-    public static async Task<string> RenderPreviewAsync(VideoProject p, double from, double length, double scale, IProgress<double>? progress, CancellationToken ct)
+    public static async Task<string> RenderPreviewAsync(VideoProject p, double from, double length, double scale, IProgress<double>? progress, CancellationToken ct, bool audioOnly = false)
     {
-        bool video = p.PodcastKaraoke || p.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0);
+        bool video = !audioOnly && (p.PodcastKaraoke || p.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0));
         var g = Build(p, new RenderRequest { RangeStart = from, RangeEnd = from + length, ScaleFactor = scale, IncludeVideo = video });
         var output = Path.Combine(g.WorkDir, video ? "preview.mp4" : "preview.wav");
         try

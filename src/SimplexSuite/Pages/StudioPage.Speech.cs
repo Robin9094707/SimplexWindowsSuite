@@ -16,6 +16,19 @@ public sealed partial class StudioPage
     private CancellationTokenSource? _summaryRequest;
     private double _nextSummaryAt;
     private bool _speechError;
+    private int _speechGeneration;
+
+    private static ComboBox ProjectModelBox(string header, string? selected, IEnumerable<WhisperModelInfo> models)
+    {
+        var box = new ComboBox { Header = header, HorizontalAlignment = HorizontalAlignment.Stretch };
+        box.Items.Add(new ComboBoxItem { Content = "App-Einstellung verwenden", Tag = "" });
+        foreach (var model in models)
+            box.Items.Add(new ComboBoxItem { Content = model.DisplayName + (model.IsInstalled ? "" : " (nicht installiert)"), Tag = model.FileName });
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, selected)) ?? box.Items[0];
+        return box;
+    }
+
+    private static string? ProjectModel(ComboBox box) => (box.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } file ? file : null;
 
     private async void SpeechSettings_Click(object sender, RoutedEventArgs e)
     {
@@ -24,7 +37,7 @@ public sealed partial class StudioPage
         var mode = new ComboBox
         {
             Header = "Während der Aufnahme",
-            ItemsSource = new[] { "Live-Transkript aus", "Lokal · nach Sprechpausen", "OpenAI · nach Sprechpausen", "OpenAI · direkt beim Sprechen" },
+            ItemsSource = new[] { "Live-Transkript aus", "Lokal · während des Sprechens", "OpenAI · nach Sprechpausen", "OpenAI · direkt beim Sprechen" },
             SelectedIndex = project.LiveTranscriptMode switch { "local" => 1, "cloud" => 2, "realtime" => 3, _ => 0 },
         };
         var final = new ComboBox
@@ -33,6 +46,9 @@ public sealed partial class StudioPage
             ItemsSource = new[] { "Manuell starten", "Lokal · genaue Wortzeiten", "OpenAI · ohne lokales Modell" },
             SelectedIndex = project.EffectiveFinalProvider switch { "local" => 1, "cloud" => 2, _ => 0 },
         };
+        var localLive = ProjectModelBox("Lokales Live-Modell", project.LiveLocalModel, WhisperModels.All.Where(WhisperModels.SuitableForLive));
+        var localFinal = ProjectModelBox("Lokales Modell für die Endfassung", project.FinalLocalModel, WhisperModels.All);
+        var autoLocal = new CheckBox { Content = "Lokalen Zwischenstand etwa alle 3 Minuten erstellen", IsChecked = project.AutoLocalSummary };
         var models = new ComboBox { Header = "OpenAI · nach Sprechpausen / final", ItemsSource = PodcastOpenAi.FileModels,
             SelectedItem = PodcastOpenAi.FileModel(project.CloudTranscriptionModel) };
         var streaming = new ComboBox { Header = "OpenAI · Wortstrom", ItemsSource = PodcastOpenAi.StreamingModels,
@@ -41,7 +57,7 @@ public sealed partial class StudioPage
         var controls = new StackPanel { Spacing = 8, Children =
         {
             new TextBlock { Text = "Preise gelten pro gesendeter Audiominute je Mikrofon. Ohne OpenAI-Freigabe bleibt Audio komplett lokal.", TextWrapping = TextWrapping.Wrap },
-            cloud, mode, final, models, streaming, auto,
+            mode, localLive, final, localFinal, autoLocal, cloud, models, streaming, auto,
             new TextBlock { Text = "Mikrofone für die Transkription", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
         }};
         var microphones = _settings.ActiveHost.Mics.Select((mic, i) => new CheckBox
@@ -63,12 +79,15 @@ public sealed partial class StudioPage
             return;
         }
         project.CloudEnabled = cloudEnabled;
+        project.LiveLocalModel = ProjectModel(localLive);
+        project.FinalLocalModel = ProjectModel(localFinal);
+        project.AutoLocalSummary = autoLocal.IsChecked == true && mode.SelectedIndex > 0;
         project.LiveTranscriptMode = mode.SelectedIndex switch { 1 => "local", 2 => "cloud", 3 => "realtime", _ => "off" };
         project.FinalTranscriptProvider = final.SelectedIndex switch { 1 => "local", 2 => "cloud", _ => "off" };
         project.FinalLocalTranscript = final.SelectedIndex == 1;
         project.CloudTranscriptionModel = ((CloudSpeechModel)models.SelectedItem).Id;
         project.CloudStreamingModel = ((CloudSpeechModel)streaming.SelectedItem).Id;
-        project.AutoLiveSummary = project.CloudEnabled && auto.IsChecked == true && mode.SelectedIndex > 0;
+        project.AutoLiveSummary = project.CloudEnabled && auto.IsChecked == true && mode.SelectedIndex > 0 && !project.AutoLocalSummary;
         project.ExcludedTranscriptSlots = Enumerable.Range(0, microphones.Length)
             .Where(i => microphones[i].IsChecked != true).ToList();
         try { Store.Save(project); ShowSavedLiveSpeech(); }
@@ -82,25 +101,25 @@ public sealed partial class StudioPage
             ? Visibility.Visible : Visibility.Collapsed;
         LiveState.Text = project?.LiveTranscriptMode switch
         {
-            "local" => "Lokal bereit · Tiny oder Base",
+            "local" => $"Nächste Aufnahme · lokal mit {WhisperModels.Find(project.LiveLocalModel ?? AppSettings.Current.WhisperLiveModel)?.DisplayName ?? "Whisper"}",
             "cloud" or "realtime" => "OpenAI für die nächste Aufnahme aktiviert",
             _ => "Gespeicherter Zwischenstand",
         };
-        LiveText.Text = project?.LastLiveTranscript ?? "";
-        LiveSummaryButton.IsEnabled = project?.CloudEnabled == true && OpenAiKey.Exists && project.LastLiveTranscript != null;
-        PodcastMarkdown.Render(LiveSummaryText, project?.SummaryMarkdown ?? "");
+        RenderLiveRows(project?.LastLiveTranscript?.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(4)
+            ?? Array.Empty<string>());
+        LiveSummaryButton.IsEnabled = project?.LastLiveTranscript != null || project?.SummaryMarkdown != null;
     }
 
     private void BeginLiveSpeech(PodcastProject project)
     {
+        int generation = ++_speechGeneration;
         _liveLines.Clear();
         _liveDrafts.Clear();
         _speechError = false;
         _nextSummaryAt = 180;
         ShowSavedLiveSpeech();
         if (project.LiveTranscriptMode == "off") return;
-        LivePanel.IsExpanded = true;
-        LiveText.Text = "";
+        LiveRows.Children.Clear();
         LiveSummaryButton.IsEnabled = false;
         string? key = null;
         TranscriptionOptions? local = null;
@@ -116,20 +135,23 @@ public sealed partial class StudioPage
         }
         else
         {
-            var model = WhisperModels.Installed.FirstOrDefault(m => m.FileName is "ggml-tiny.bin" or "ggml-base.bin");
+            var model = WhisperModels.ResolveInstalled(project.LiveLocalModel ?? AppSettings.Current.WhisperLiveModel,
+                WhisperModels.All.Where(WhisperModels.SuitableForLive), useFallback: project.LiveLocalModel == null);
             if (model == null)
             {
-                LiveState.Text = "Installiere Tiny oder Base für das lokale Live-Transkript. Audio wird weiterhin aufgenommen.";
+                LiveState.Text = "Das lokale Modell fehlt. Installiere Tiny oder Base unter Einstellungen.";
                 return;
             }
-            local = new TranscriptionOptions { ModelPath = model.LocalPath, Language = AppSettings.Current.WhisperLanguage, Threads = 2, Verbatim = false };
+            local = new TranscriptionOptions { ModelPath = model.LocalPath, Language = AppSettings.Current.WhisperLanguage,
+                Threads = Math.Clamp(AppSettings.Current.WhisperThreads, 1, 2), Verbatim = false };
+            LiveState.Text = $"Lokal · {model.DisplayName} · kurze Sprechabschnitte";
         }
         bool realtime = project.LiveTranscriptMode == "realtime";
-        LiveState.Text = realtime ? "OpenAI-Wortstrom · Entwurf wird beim Sprechen aktualisiert"
-            : key != null ? "OpenAI · nach kurzen Sprechpausen" : "Lokal · nach kurzen Sprechpausen";
+        if (key != null) LiveState.Text = realtime ? "OpenAI-Wortstrom · Entwurf wird beim Sprechen aktualisiert"
+            : "OpenAI · kurze Sprechabschnitte";
         var lines = new Progress<LiveSpeechLine>(line =>
         {
-            if (Project != project || (!_stopping && !Recording)) return;
+            if (generation != _speechGeneration || Project != project || (!_stopping && !Recording)) return;
             line = line with { At = line.At + _takeBase };
             if (line.PendingId is { } id)
             {
@@ -137,11 +159,12 @@ public sealed partial class StudioPage
                 else _liveDrafts.Remove(id);
             }
             if (!line.IsPending && !string.IsNullOrWhiteSpace(line.Text)) _liveLines.Add(line);
-            LiveText.Text = string.Join(Environment.NewLine, _liveLines.Concat(_liveDrafts.Values).OrderBy(l => l.At).TakeLast(16).Select(DisplayLiveLine));
-            LiveSummaryButton.IsEnabled = project.CloudEnabled && OpenAiKey.Exists && _summaryRequest == null && _liveLines.Count > 0;
+            RenderLiveRows(_liveLines.TakeLast(12).Concat(_liveDrafts.Values).OrderBy(l => l.At).TakeLast(4).Select(DisplayLiveLine));
+            LiveSummaryButton.IsEnabled = _summaryRequest == null && _liveLines.Count > 0;
         });
         var failures = new Progress<string>(message =>
         {
+            if (generation != _speechGeneration || Project != project || (!_stopping && !Recording)) return;
             _speechError = true;
             LiveState.Text = "Live-Transkript unterbrochen · " + message;
         });
@@ -155,43 +178,79 @@ public sealed partial class StudioPage
     private static string DisplayLiveLine(LiveSpeechLine line) => $"[{TimeFormat.Format(line.At, false)}] {line.Speaker}{(line.IsPending ? " (Entwurf)" : "")}: {line.Text}";
     private string LiveTranscriptText() => string.Join(Environment.NewLine, _liveLines.OrderBy(l => l.At).Select(DisplayLiveLine));
 
+    private void RenderLiveRows(IEnumerable<string> lines)
+    {
+        var recent = lines.ToArray();
+        LiveRows.Children.Clear();
+        for (int i = 0; i < recent.Length; i++)
+        {
+            bool current = i == recent.Length - 1;
+            var text = new TextBlock { Text = recent[i].Trim(), TextWrapping = TextWrapping.Wrap, MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = !Recording,
+                Foreground = Ui.ThemeBrush(current ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush") };
+            if (current) text.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            ToolTipService.SetToolTip(text, recent[i].Trim());
+            LiveRows.Children.Add(text);
+        }
+    }
+
     private void TickLiveSpeech(double elapsed)
     {
         if (_liveSpeech is { Dropped: > 0 } speech && !_speechError)
             LiveState.Text = $"Live-Erkennung im Rückstand · {speech.Dropped} Abschnitte übersprungen";
-        if (Project?.AutoLiveSummary != true || elapsed < _nextSummaryAt || _summaryRequest != null || _liveLines.Count == 0) return;
+        if (Project is not { } project || (!project.AutoLiveSummary && !project.AutoLocalSummary)
+            || elapsed < _nextSummaryAt || _summaryRequest != null || _liveLines.Count == 0) return;
         _nextSummaryAt = elapsed + 180;
-        _ = UpdateLiveSummaryAsync();
+        _ = UpdateLiveSummaryAsync(cloud: !project.AutoLocalSummary && project.AutoLiveSummary);
     }
 
     private async void LiveSummary_Click(object sender, RoutedEventArgs e)
     {
-        if (!await Ui.ConfirmAsync("Zwischenstand an OpenAI senden?", "Dafür werden Sprecherbezeichnungen, Zeitmarken und der erkannte Text gesendet.", "Zusammenfassen")) return;
-        await UpdateLiveSummaryAsync();
+        if (Project is not { } project || Busy) return;
+        var block = new RichTextBlock { IsTextSelectionEnabled = true };
+        PodcastMarkdown.Render(block, project.SummaryMarkdown ?? "Für diese Folge ist noch kein Zwischenstand gespeichert.");
+        bool hasText = Recording ? _liveLines.Count > 0 : project.LastLiveTranscript != null;
+        var dialog = new ContentDialog { Title = "Zwischenstand",
+            Content = new ScrollViewer { Content = block, MaxHeight = 340 },
+            PrimaryButtonText = hasText ? "Lokal erstellen" : "",
+            SecondaryButtonText = hasText && project.CloudEnabled && OpenAiKey.Exists ? "Mit OpenAI" : "",
+            CloseButtonText = "Schließen" };
+        var answer = await Ui.ShowDialogAsync(dialog);
+        if (answer == ContentDialogResult.None) return;
+        bool cloud = answer == ContentDialogResult.Secondary;
+        if (cloud && !await Ui.ConfirmAsync("Zwischenstand an OpenAI senden?",
+            "Sprecherbezeichnungen, Zeitmarken und der erkannte Text werden gesendet.", "Zusammenfassen")) return;
+        if (!await UpdateLiveSummaryAsync(cloud)) return;
+        PodcastMarkdown.Render(block, project.SummaryMarkdown ?? "");
+        await Ui.ShowDialogAsync(new ContentDialog { Title = "Zwischenstand",
+            Content = new ScrollViewer { Content = block, MaxHeight = 380 }, CloseButtonText = "Schließen" });
     }
 
-    private async Task UpdateLiveSummaryAsync()
+    private async Task<bool> UpdateLiveSummaryAsync(bool cloud)
     {
-        if (Project is not { CloudEnabled: true } project || _summaryRequest != null) return;
+        if (Project is not { } project || (cloud && !project.CloudEnabled) || _summaryRequest != null) return false;
         var lines = _liveLines.Count > 0 && Recording ? LiveTranscriptText() : project.LastLiveTranscript;
-        if (string.IsNullOrWhiteSpace(lines)) return;
+        if (string.IsNullOrWhiteSpace(lines)) return false;
         using var cts = _summaryRequest = new CancellationTokenSource();
         LiveSummaryButton.IsEnabled = false;
         try
         {
-            var summary = await PodcastOpenAi.SummarizeAsync(OpenAiKey.Require(), lines.Split('\n'), cts.Token);
-            if (Project != project || cts.IsCancellationRequested) return;
+            var entries = lines.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var summary = cloud ? await PodcastOpenAi.SummarizeAsync(OpenAiKey.Require(), entries, cts.Token)
+                : await LocalPodcastSummary.SummarizeAsync(entries, cts.Token);
+            if (Project != project || cts.IsCancellationRequested) return false;
+            var previous = project.SummaryMarkdown;
             project.SummaryMarkdown = summary;
-            Store.Save(project);
-            PodcastMarkdown.Render(LiveSummaryText, summary);
+            try { Store.Save(project); }
+            catch { project.SummaryMarkdown = previous; throw; }
+            return true;
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-        catch (Exception ex) { LiveState.Text = "Zwischenstand fehlgeschlagen · " + ex.Message; }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { return false; }
+        catch (Exception ex) { Ui.Error("Zwischenstand fehlgeschlagen", ex); return false; }
         finally
         {
             _summaryRequest = null;
-            LiveSummaryButton.IsEnabled = Project == project && project.CloudEnabled && OpenAiKey.Exists
-                && (_liveLines.Count > 0 || project.LastLiveTranscript != null);
+            LiveSummaryButton.IsEnabled = Project == project && (_liveLines.Count > 0 || project.LastLiveTranscript != null || project.SummaryMarkdown != null);
         }
     }
 
@@ -214,11 +273,11 @@ public sealed partial class StudioPage
             return;
         }
         var settings = AppSettings.Current;
-        var model = WhisperModels.Installed.FirstOrDefault(m => m.FileName == settings.WhisperModel)
-            ?? WhisperModels.Installed.FirstOrDefault();
+        var model = WhisperModels.ResolveInstalled(project.FinalLocalModel ?? settings.WhisperModel, WhisperModels.All,
+            useFallback: project.FinalLocalModel == null);
         if (model == null && !cloud)
         {
-            App.MainWindow?.ShowError("Lokales Transkript", "Installiere ein Whisper-Modell in den Einstellungen. Der Take ist gespeichert.");
+            App.MainWindow?.ShowError("Lokales Transkript", "Installiere das gewählte Whisper-Modell in den Einstellungen. Die Aufnahme ist gespeichert.");
             return;
         }
         var options = new TranscriptionOptions

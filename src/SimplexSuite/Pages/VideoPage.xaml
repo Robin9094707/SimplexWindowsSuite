@@ -26,6 +26,12 @@
             <AppBarButton Label="Importieren" Click="Import_Click" ToolTipService.ToolTip="Videos, Audio und Bilder importieren (Strg+I)">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8B5;" /></AppBarButton.Icon>
             </AppBarButton>
+            <AppBarButton Label="Bild einblenden" Click="InsertImage_Click" ToolTipService.ToolTip="PNG oder Foto am Abspielkopf einfügen">
+                <AppBarButton.Icon><FontIcon Glyph="&#xEB9F;" /></AppBarButton.Icon>
+            </AppBarButton>
+            <AppBarButton Label="Sound" Click="InsertSound_Click" ToolTipService.ToolTip="Eigenen Sound am Abspielkopf einfügen">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE189;" /></AppBarButton.Icon>
+            </AppBarButton>
             <AppBarButton Label="Text" Click="AddText_Click" ToolTipService.ToolTip="Titel / Text am Abspielkopf einfügen">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8D2;" /></AppBarButton.Icon>
             </AppBarButton>
@@ -56,7 +62,6 @@
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8C8;" /></AppBarButton.Icon>
             </AppBarButton>
             <CommandBar.SecondaryCommands>
-                <AppBarButton Label="Sound am Abspielkopf einfügen" Click="InsertSound_Click" />
                 <AppBarButton Label="Sprecher aus einem Clip aufteilen" Click="SeparateSpeakers_Click" />
                 <AppBarButton Label="Spur einzeln exportieren" Click="ExportTrack_Click" />
                 <AppBarButton Label="Zusammenfassung löschen" Click="DeleteSummary_Click" />

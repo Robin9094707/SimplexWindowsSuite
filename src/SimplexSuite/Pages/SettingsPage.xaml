@@ -45,9 +45,35 @@
                                       IsExpanded="True">
                 <toolkit:SettingsExpander.HeaderIcon><FontIcon Glyph="&#xE1D6;" /></toolkit:SettingsExpander.HeaderIcon>
             </toolkit:SettingsExpander>
-            <toolkit:SettingsCard Header="Standardmodell">
+            <toolkit:SettingsCard Header="Modell für die Endfassung">
                 <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE945;" /></toolkit:SettingsCard.HeaderIcon>
                 <ComboBox x:Name="DefaultModelBox" MinWidth="240" SelectionChanged="DefaultModelBox_SelectionChanged" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Live-Transkript" Description="Tiny und Base arbeiten in kurzen Sprechabschnitten.">
+                <ComboBox x:Name="LiveModelBox" MinWidth="240" SelectionChanged="TaskModel_SelectionChanged" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Transkript im Schnitt">
+                <ComboBox x:Name="EditModelBox" MinWidth="240" SelectionChanged="TaskModel_SelectionChanged" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Automatische Untertitel">
+                <ComboBox x:Name="CaptionModelBox" MinWidth="240" SelectionChanged="TaskModel_SelectionChanged" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Stimmen in einer gemischten Spur erkennen" Description="Pyannote und ERes2Net arbeiten nach der Installation offline.">
+                <Button x:Name="SpeakerModelButton" Content="Modelle herunterladen" Click="SpeakerModels_Click" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Neuaufnahme angleichen" Description="RNNoise reduziert Störgeräusche lokal.">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ComboBox x:Name="RetakeModelBox" MinWidth="225" SelectionChanged="RetakeModel_SelectionChanged" />
+                    <Button x:Name="RetakeDownloadButton" Content="Modell laden" Click="RetakeModelDownload_Click" />
+                </StackPanel>
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Lokale Zusammenfassung" Description="Originalzitate direkt im Studio oder generativer Text mit einem lokalen GGUF-Modell in Ollama.">
+                <StackPanel Spacing="6">
+                    <ComboBox x:Name="SummaryModelBox" MinWidth="230" SelectionChanged="SummaryModel_SelectionChanged" />
+                    <Button x:Name="SummaryModelsButton" Content="Ollama-Modelle finden" Click="SummaryModels_Click" />
+                    <NumberBox x:Name="HighlightsBox" Header="Anzahl Stichpunkte" Minimum="3" Maximum="16" MinWidth="120"
+                               SpinButtonPlacementMode="Inline" ValueChanged="Highlights_ValueChanged" />
+                </StackPanel>
             </toolkit:SettingsCard>
             <toolkit:SettingsCard Header="Sprache" Description="Sprache der Aufnahme">
                 <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xF2B7;" /></toolkit:SettingsCard.HeaderIcon>

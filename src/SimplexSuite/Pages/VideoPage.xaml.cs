@@ -50,6 +50,9 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     {
         InitializeComponent();
         Timeline.ClipMenu = CreateClipMenu;
+        Timeline.TrackMenu = CreateTrackMenu;
+        Timeline.TrackDropped = MoveTrack;
+        Timeline.CanEdit = () => !Busy;
         Timeline.Project = _project;
         Timeline.SelectionChanged += (_, _) =>
         {
@@ -210,10 +213,17 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
         var files = await Ui.PickOpenFilesAsync(true, ImportExtensions);
-        if (files.Count > 0) ImportFiles(files);
+        if (files.Count > 0) await ImportFilesAsync(files);
     }
 
-    public async void ImportFiles(IEnumerable<string> paths)
+    private async void InsertImage_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy) return;
+        var file = await Ui.PickOpenFileAsync(".png", ".jpg", ".jpeg", ".webp", ".bmp");
+        if (file != null) await ImportFilesAsync(new[] { file }, Timeline.Playhead);
+    }
+
+    private async Task ImportFilesAsync(IEnumerable<string> paths, double? insertAt = null)
     {
         if (_podcast == null || _store == null || Busy) return;
         var list = paths.ToList();
@@ -246,7 +256,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
             }
         });
         if (added.Count == 0) return;
-        if (timelineWasEmpty)
+        if (timelineWasEmpty || insertAt.HasValue)
         {
             var first = added.FirstOrDefault(m => m.Kind == MediaKind.Video);
             if (first != null && first.Width > 0)
@@ -255,9 +265,9 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
                 _project.Height = first.Height + first.Height % 2;
                 if (first.Fps is > 1 and < 121) _project.Fps = Math.Round(first.Fps, 3);
             }
-            double t = 0;
+            double t = insertAt ?? 0;
             foreach (var m in added) { AddMediaToTimeline(m.Id, t, null, pushUndo: false); t += m.Duration; }
-            Timeline.ZoomToFit();
+            if (timelineWasEmpty) Timeline.ResetZoom();
         }
         MarkDirty();
         RebuildMediaList();
@@ -365,21 +375,32 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     private void AddMediaToTimeline(Guid mediaId, double time, Track? target, bool pushUndo = true)
     {
         var media = _project.FindMedia(mediaId);
-        if (media == null) return;
+        if (media == null || target?.Locked == true || Busy) return;
         if (pushUndo) PushUndo();
-        double dur = media.Kind == MediaKind.Image ? 5 : media.Duration;
+        double dur = media.Duration;
         bool wantVideo = media.Kind != MediaKind.Audio;
-        if (target != null && target.Kind == TrackKind.Text) target = null;
-        if (target != null && target.Kind == TrackKind.Video && !wantVideo) target = null;
+        var kind = wantVideo ? TrackKind.Video : TrackKind.Audio;
+        if (target?.Kind != kind) target = null;
+        if (target == null && media.Kind == MediaKind.Image)
+        {
+            target = _project.Tracks.FirstOrDefault(t => t.PodcastKey == "overlays" && !t.Locked &&
+                !t.Clips.Any(c => c.Start < time + dur && c.End > time));
+            if (target == null)
+            {
+                target = new Track { Kind = TrackKind.Video, Name = "Bilder & Einblendungen", PodcastKey = "overlays" };
+                int topVideo = _project.Tracks.FindIndex(t => t.Kind == TrackKind.Video);
+                _project.Tracks.Insert(Math.Max(0, topVideo), target);
+            }
+        }
         if (target == null)
         {
-            var kind = wantVideo ? TrackKind.Video : TrackKind.Audio;
-            // unterste freie Spur des passenden Typs
-            target = _project.Tracks.Where(t => t.Kind == kind).Reverse()
+            target = _project.Tracks.Where(t => t.Kind == kind && !t.Locked).Reverse()
                          .FirstOrDefault(t => !t.Clips.Any(c => c.Start < time + dur && c.End > time))
                      ?? AddTrack(kind);
         }
-        var clip = new Clip { MediaId = media.Id, Name = media.Name, Start = time, Duration = dur };
+        var clip = new Clip { MediaId = media.Id, Name = media.Name, Start = time, Duration = dur,
+            AudioFadeIn = media.Kind == MediaKind.Audio ? Math.Min(0.012, dur / 4) : 0,
+            AudioFadeOut = media.Kind == MediaKind.Audio ? Math.Min(0.012, dur / 4) : 0 };
         // Eingebettete Tonspur bei Videos: Audio bleibt am Clip (Lautstärke im Inspektor)
         target.Clips.Add(clip);
         target.Clips.Sort((a, b) => a.Start.CompareTo(b.Start));
@@ -722,7 +743,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         ProjectNameText.Text = project.Name;
         SetOverview(true);
         RefreshTranscriptPane();
-        Timeline.ZoomToFit();
+        Timeline.ResetZoom();
         RebuildMediaList();
         BuildInspector();
         UpdateTime();
@@ -802,6 +823,6 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var items = await e.DataView.GetStorageItemsAsync();
         var files = items.OfType<Windows.Storage.StorageFile>().Select(f => f.Path).ToList();
-        if (files.Count > 0) ImportFiles(files);
+        if (files.Count > 0) await ImportFilesAsync(files);
     }
 }

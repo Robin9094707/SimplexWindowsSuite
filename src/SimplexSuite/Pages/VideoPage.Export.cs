@@ -175,7 +175,9 @@ public sealed partial class VideoPage
     {
         StopPlayback();
         if (_project.Duration <= 0) return;
-        var model = WhisperModels.Find(AppSettings.Current.WhisperModel) is { IsInstalled: true } m ? m : WhisperModels.Installed.FirstOrDefault();
+        var settings = AppSettings.Current;
+        var model = WhisperModels.ResolveInstalled(settings.WhisperCaptionModel ?? settings.WhisperModel,
+            WhisperModels.All, useFallback: settings.WhisperCaptionModel == null);
         if (model == null)
         {
             if (await Ui.ConfirmAsync("Kein Sprachmodell", "Für automatische Untertitel wird ein Whisper-Modell benötigt. Jetzt in den Einstellungen herunterladen?", "Zu den Einstellungen"))

@@ -130,16 +130,13 @@ public sealed partial class VideoPage
             catch (Exception ex) { Ui.Error("OpenAI", ex); return; }
         }
         var settings = AppSettings.Current;
-        var model = WhisperModels.Find(settings.WhisperModel);
-        if (!cloud && model?.IsInstalled != true)
+        var model = WhisperModels.ResolveInstalled(settings.WhisperEditorModel ?? settings.WhisperModel,
+            WhisperModels.All, useFallback: settings.WhisperEditorModel == null);
+        if (!cloud && model == null)
         {
-            model = WhisperModels.Installed.FirstOrDefault();
-            if (model == null)
-            {
-                if (await Ui.ConfirmAsync("Whisper-Modell fehlt", "Lade unter Einstellungen ein Modell. Für 8 GB RAM empfiehlt sich für Deutsch „Small“.", "Einstellungen öffnen"))
-                    App.MainWindow?.Navigate("settings");
-                return;
-            }
+            if (await Ui.ConfirmAsync("Whisper-Modell fehlt", "Installiere das gewählte lokale Modell unter Einstellungen.", "Einstellungen öffnen"))
+                App.MainWindow?.Navigate("settings");
+            return;
         }
         var sources = candidates.Where(t => selected != null ? t.Id == selected.Id : t.PodcastKey != "sounds")
             .SelectMany(t => t.Clips.Where(c => !c.MuteAudio))
@@ -223,6 +220,12 @@ public sealed partial class VideoPage
             await Ui.InfoAsync("Sprecher aufteilen", "Wähle einen Clip mit mehreren Stimmen in der Timeline aus.");
             return;
         }
+        if (!PodcastSpeakers.ModelsInstalled)
+        {
+            if (await Ui.ConfirmAsync("Lokale Sprechermodelle fehlen", "Lade die Modelle einmalig unter Einstellungen.", "Einstellungen öffnen"))
+                App.MainWindow?.Navigate("settings");
+            return;
+        }
         var count = new ComboBox { Header = "Personen in diesem Clip", ItemsSource = Enumerable.Range(2, 5).ToArray(),
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var dialog = new ContentDialog
@@ -232,8 +235,7 @@ public sealed partial class VideoPage
             {
                 Spacing = 10, Children =
                 {
-                    new TextBlock { Text = "Das Studio ordnet Sprechabschnitte Personen zu. Spricht jemand gleichzeitig, kann die andere Stimme im Ausschnitt hörbar bleiben." +
-                        (PodcastSpeakers.ModelsInstalled ? "" : " Beim ersten Start werden etwa 46 MB Modelle geladen."),
+                    new TextBlock { Text = "Das Studio ordnet Sprechabschnitte Personen zu. Spricht jemand gleichzeitig, kann die andere Stimme im Ausschnitt hörbar bleiben.",
                         TextWrapping = TextWrapping.Wrap },
                     count,
                 },

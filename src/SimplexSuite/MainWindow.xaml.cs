@@ -98,6 +98,21 @@ public sealed partial class MainWindow : Window
         AppPaths.CleanupTemp();
     }
 
+    internal bool RestartAfterUpdate(string launcher)
+    {
+        if (Studio.Busy || Studio.Recording) return false;
+        if (_pages.TryGetValue("editor", out var page) && page is VideoPage editor &&
+            (editor.Busy || editor.HasUnsavedChanges && !editor.FlushManagedProject())) return false;
+
+        var info = new System.Diagnostics.ProcessStartInfo(launcher) { UseShellExecute = false };
+        info.ArgumentList.Add("--after-podcast-process");
+        info.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        using var next = System.Diagnostics.Process.Start(info) ?? throw new InvalidOperationException("Das Update konnte nicht gestartet werden.");
+        _canClose = true;
+        Close();
+        return true;
+    }
+
     internal void SetStudioNavigationEnabled(bool enabled)
     {
         EditorNav.IsEnabled = enabled && _pages.TryGetValue("studio", out var page) && page is StudioPage { Project: not null };

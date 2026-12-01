@@ -200,36 +200,52 @@ public sealed partial class VideoPage
         if (Busy || _podcast is not { } project) return;
         var formatted = new RichTextBlock { IsTextSelectionEnabled = true };
         PodcastMarkdown.Render(formatted, project.SummaryMarkdown ?? "Für diese Folge ist noch keine Zusammenfassung gespeichert.");
+        var actions = new ComboBox { Header = "Aktion", HorizontalAlignment = HorizontalAlignment.Stretch };
+        actions.Items.Add(AppSettings.Current.LocalSummaryModel is { Length: > 0 } model ? $"Lokal · {model}" : "Lokal · wichtige Wortbeiträge");
+        if (project.CloudEnabled) actions.Items.Add("Mit OpenAI zusammenfassen");
+        if (project.SummaryMarkdown != null) actions.Items.Add("Gespeicherte Zusammenfassung exportieren");
+        actions.SelectedIndex = 0;
         var preview = new ContentDialog
         {
             Title = "Podcast-Zusammenfassung",
-            Content = new ScrollViewer { Content = formatted, MaxHeight = 440 },
-            PrimaryButtonText = project.CloudEnabled ? "Mit OpenAI aktualisieren" : "",
-            SecondaryButtonText = project.SummaryMarkdown != null ? "Exportieren" : "",
-            CloseButtonText = "Schließen",
+            Content = new StackPanel { Spacing = 10, Children = {
+                new ScrollViewer { Content = formatted, MaxHeight = 370 }, actions } },
+            PrimaryButtonText = "Ausführen", CloseButtonText = "Schließen",
         };
-        var answer = await Ui.ShowDialogAsync(preview);
-        if (answer == ContentDialogResult.Secondary)
+        if (await Ui.ShowDialogAsync(preview) != ContentDialogResult.Primary) return;
+        if (actions.SelectedItem is "Gespeicherte Zusammenfassung exportieren")
         {
             await ExportSummaryAsync(project);
             return;
         }
-        if (answer != ContentDialogResult.Primary) return;
-        if (_overviewLines.Count == 0)
+        var entries = _overviewLines.Select(l => l.Display).ToArray();
+        if (entries.Length == 0 && !string.IsNullOrWhiteSpace(project.LastLiveTranscript))
+            entries = project.LastLiveTranscript.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (entries.Length == 0)
         {
-            await Ui.InfoAsync("Transkript fehlt", "Erstelle zuerst das lokale Transkript der Folge.");
+            await Ui.InfoAsync("Transkript fehlt", "Erstelle zuerst das Transkript der Folge.");
             return;
         }
-        if (!await Ui.ConfirmAsync("Transkript an OpenAI senden?", "GPT-6 Luna erhält dafür den Text mit Sprecherbezeichnungen und Zeitmarken. Audio bleibt lokal.", "Zusammenfassen")) return;
+        bool cloud = actions.SelectedItem is "Mit OpenAI zusammenfassen";
+        if (cloud && !await Ui.ConfirmAsync("Transkript an OpenAI senden?",
+            "OpenAI erhält den Text mit Sprecherbezeichnungen und Zeitmarken.", "Zusammenfassen")) return;
         await RunBusyAsync("Podcast wird zusammengefasst", async (progress, ct) =>
         {
-            project.SummaryMarkdown = await PodcastOpenAi.SummarizeAsync(OpenAiKey.Require(), _overviewLines.Select(l => l.Display), ct);
-            if (!FlushManagedProject()) throw new IOException("Die Zusammenfassung konnte nicht gespeichert werden.");
+            var next = cloud ? await PodcastOpenAi.SummarizeAsync(OpenAiKey.Require(), entries, ct)
+                : await LocalPodcastSummary.SummarizeAsync(entries, ct);
+            var previous = project.SummaryMarkdown;
+            project.SummaryMarkdown = next;
+            if (!FlushManagedProject())
+            {
+                project.SummaryMarkdown = previous;
+                throw new IOException("Die Zusammenfassung konnte nicht gespeichert werden.");
+            }
             progress.Report(1);
             await Ui.ShowDialogAsync(new ContentDialog { Title = "Podcast-Zusammenfassung",
-                Content = new ScrollViewer { Content = FormattedSummary(project.SummaryMarkdown), MaxHeight = 480 }, CloseButtonText = "Schließen" });
+                Content = new ScrollViewer { Content = FormattedSummary(next), MaxHeight = 480 }, CloseButtonText = "Schließen" });
         });
     }
+
     private async Task ExportSummaryAsync(PodcastProject project)
     {
         if (project.SummaryMarkdown == null) return;

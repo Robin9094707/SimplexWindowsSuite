@@ -7,70 +7,129 @@ namespace SimplexSuite.Core.Podcast;
 
 public static class PodcastReplacement
 {
-    public static async Task PrepareAsync(string input, string output, double target, CancellationToken ct, bool matchTone = false, string? reference = null,
-        double referenceStart = 0, double referenceLength = 0)
+    private const int Rate = 48000;
+    public const double MinimumSeconds = 0.049;
+
+    public static async Task PrepareAsync(string input, string output, double target, CancellationToken ct,
+        bool matchTone = false, string? reference = null, double referenceStart = 0, double referenceLength = 0,
+        string? denoiseModel = null)
     {
-        if (target < 0.075 || target > 45) throw new ArgumentOutOfRangeException(nameof(target));
-        // Leave small natural breaths intact, while removing leading and trailing recording silence.
-        var trim = output + ".trim.wav";
+        if (!double.IsFinite(target) || target < MinimumSeconds || target > 45) throw new ArgumentOutOfRangeException(nameof(target));
+        int frames = (int)Math.Round(target * Rate);
+        var work = AppPaths.NewTempDir();
+        var trim = Path.Combine(work, "trim.wav");
+        var stretch = Path.Combine(work, "stretch.wav");
+        var original = Path.Combine(work, "original.wav");
         try
         {
-            await PodcastMedia.RunAsync(new[] { "-i", input, "-af",
-                "silenceremove=start_periods=1:start_duration=0.025:start_threshold=-48dB:start_silence=0.018,areverse,silenceremove=start_periods=1:start_duration=0.03:start_threshold=-48dB:start_silence=0.018,areverse",
-                "-ar", "48000", "-ac", "1", trim }, ct);
-            var info = await MediaProbe.ProbeAsync(trim, ct);
-            if (info.Duration < 0.055) throw new InvalidDataException("In der Aufnahme ist keine ausreichend lange Stimme hörbar.");
-            var ratio = info.Duration / target;
-            if (ratio is < 0.45 or > 2.2)
-                throw new InvalidDataException("Die neue Aufnahme hat eine sehr andere Länge. Sprich das Wort etwas passender ein oder markiere den ganzen Satz.");
-            var filters = new List<string>();
-            if (matchTone)
+            const string silence = "silenceremove=start_periods=1:start_duration=0.014:start_threshold=-48dB:start_silence=0.009";
+            var filters = new List<string> { "aformat=sample_rates=48000:channel_layouts=mono" };
+            if (matchTone && denoiseModel != null)
             {
-                filters.AddRange(new[] { "highpass=f=65", "afftdn=nr=7:nf=-43", "acompressor=threshold=0.22:ratio=1.7:attack=10:release=90" });
-                if (reference != null && File.Exists(reference) && referenceLength > 0)
-                {
-                    var originalLevel = await LevelAsync(reference, referenceStart, referenceLength, ct);
-                    var newLevel = await LevelAsync(trim, 0, info.Duration, ct);
-                    if (originalLevel is double originalDb && newLevel is double correctionDb)
-                        filters.Add($"volume={TimeFormat.Inv(Math.Clamp(originalDb - correctionDb, -5, 5))}dB");
-                }
+                File.Copy(denoiseModel, Path.Combine(work, "voice.rnnn"));
+                // 10 ms frames and a dry component retain short consonants at the word boundaries.
+                filters.Add("apad=pad_dur=0.02");
+                filters.Add("arnndn=m=voice.rnnn:mix=0.55");
             }
-            if (ratio is < 0.5 or > 2) { double factor = Math.Sqrt(ratio); filters.Add($"atempo={TimeFormat.Inv(factor)}"); ratio = factor; }
-            filters.Add($"atempo={TimeFormat.Inv(ratio)}");
-            filters.Add("apad");
-            await PodcastMedia.RunAsync(new[] { "-i", trim, "-af", string.Join(",", filters),
-                "-t", TimeFormat.Inv(target), "-c:a", "pcm_s16le", output }, ct);
+            filters.AddRange(new[] { silence, "areverse", silence, "areverse" });
+            await RunInAsync(work, new[] { "-i", input, "-vn", "-af", string.Join(",", filters), trim }, ct);
+            var voice = await AudioIO.DecodeAsync(trim, Rate, 1, ct);
+            double ratio = voice.Length / (double)frames;
+            if (voice.Length < Rate * 0.029 || ratio < 0.36 || ratio > 2.2)
+                throw new InvalidDataException("Die Stimme passt nicht in die markierte Zeit. Sprich beim Startsignal oder wähle einen längeren Abschnitt.");
+
+            if (Math.Abs(ratio - 1) > 0.015)
+            {
+                var fit = Tempo(ratio);
+                await RunInAsync(work, new[] { "-i", trim, "-af", fit, stretch }, ct);
+                voice = await AudioIO.DecodeAsync(stretch, Rate, 1, ct);
+            }
+            Array.Resize(ref voice, frames);
+            if (reference != null && File.Exists(reference) && referenceLength > 0)
+            {
+                await RunInAsync(work, new[] { "-ss", TimeFormat.Inv(referenceStart), "-t", TimeFormat.Inv(referenceLength),
+                    "-i", reference, "-vn", "-af", Tempo(referenceLength / target),
+                    "-ar", Rate.ToString(), "-ac", "1", original }, ct);
+                var edge = await AudioIO.DecodeAsync(original, Rate, 1, ct);
+                Array.Resize(ref edge, frames);
+                Blend(voice, edge, matchTone);
+            }
+            await using var file = File.Create(output);
+            AudioIO.WriteWav16(file, voice, Rate, 1);
         }
-        finally { File.Delete(trim); }
+        finally { Directory.Delete(work, recursive: true); }
     }
 
-    private static async Task<double?> LevelAsync(string path, double from, double length, CancellationToken ct)
+    private static string Tempo(double factor)
     {
-        var result = await Ffmpeg.RunAsync(new[] { "-hide_banner", "-nostats", "-ss", TimeFormat.Inv(from), "-i", path,
-            "-t", TimeFormat.Inv(length), "-vn", "-af", "volumedetect", "-f", "null", "-" }, ct);
-        var match = System.Text.RegularExpressions.Regex.Match(result.StdErr, @"mean_volume: (-?[0-9.]+) dB");
-        if (result.ExitCode == 0 && double.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var value)) return value;
-        return null;
+        if (Math.Abs(factor - 1) < 0.0001) return "anull";
+        var stages = new List<string>();
+        while (factor < 0.5) { stages.Add("atempo=0.5"); factor *= 2; }
+        while (factor > 2) { stages.Add("atempo=2.0"); factor /= 2; }
+        stages.Add("atempo=" + TimeFormat.Inv(factor));
+        return string.Join(",", stages);
+    }
+
+    private static async Task RunInAsync(string work, IEnumerable<string> args, CancellationToken ct)
+    {
+        var result = await Ffmpeg.RunAsync(new[] { "-hide_banner", "-v", "error", "-y" }.Concat(args), ct, work);
+        if (result.ExitCode != 0) throw new FfmpegException(Ffmpeg.Tail(result.StdErr, 900));
+    }
+
+    private static void Blend(float[] voice, float[] original, bool matchTone)
+    {
+        double oldRms = SpeechLevel(original), newRms = SpeechLevel(voice);
+        if (matchTone && oldRms > 0.002 && newRms > 0.002)
+        {
+            double gain = Math.Clamp(oldRms / newRms, 0.5, 2);
+            for (int i = 0; i < voice.Length; i++) voice[i] = (float)Math.Clamp(voice[i] * gain, -0.98, 0.98);
+        }
+        int edge = Math.Min(Rate * 9 / 1000, voice.Length / 8);
+        for (int i = 0; i < edge; i++)
+        {
+            float weight = (float)(0.5 - 0.5 * Math.Cos(Math.PI * i / edge));
+            int end = voice.Length - 1 - i;
+            voice[i] = original[i] * (1 - weight) + voice[i] * weight;
+            voice[end] = original[end] * (1 - weight) + voice[end] * weight;
+        }
+    }
+
+    private static double SpeechLevel(float[] samples)
+    {
+        const int block = Rate / 50;
+        var levels = new List<double>();
+        for (int i = 0; i < samples.Length; i += block)
+        {
+            int length = Math.Min(block, samples.Length - i);
+            double sum = 0;
+            for (int j = 0; j < length; j++) sum += samples[i + j] * samples[i + j];
+            levels.Add(Math.Sqrt(sum / length));
+        }
+        levels.Sort();
+        return levels[levels.Count * 3 / 4];
     }
 
     public static Clip Apply(PodcastProject project, Guid clipId, double from, double to,
-        string path, string replacementText, string speaker)
+        string path, string replacementText, string speaker, bool preparedEdges = false)
     {
         var found = project.Timeline.FindClip(clipId) ?? throw new InvalidOperationException("Der Clip wurde nicht gefunden.");
         var (track, original) = found;
         var source = project.Timeline.FindMedia(original.MediaId);
-        if (track.Locked || source?.HasAudio != true || from < original.Start - 0.001 || to > original.End + 0.001 || to - from < 0.075)
-            throw new InvalidOperationException("Wähle mindestens 75 ms innerhalb eines entsperrten Audioclips.");
+        if (track.Locked || source?.HasAudio != true || from < original.Start - 0.001 || to > original.End + 0.001 || to - from < MinimumSeconds)
+            throw new InvalidOperationException("Wähle mindestens 50 ms innerhalb eines entsperrten Audioclips.");
         from = Math.Max(from, original.Start);
         to = Math.Min(to, original.End);
         var duration = to - from;
-        double fade = Math.Min(0.018, duration / 5);
+        double fade = preparedEdges ? 0 : Math.Min(0.018, duration / 5);
         // Keep the picture and every other track at their original timestamps.
         var replacementTrack = track.Kind == TrackKind.Video
             ? project.TrackFor($"corrections:{track.Id:N}", $"{track.Name} · Korrekturen", TrackKind.Audio)
             : track;
-        if (replacementTrack != track) replacementTrack.Volume = track.Volume;
+        if (replacementTrack != track)
+        {
+            replacementTrack.Volume = track.Volume;
+            replacementTrack.Muted = track.Muted;
+        }
         var newClip = project.AddMedia(replacementTrack, path, replacementText, new MediaInfo
             { Duration = duration, Kind = MediaKind.Audio, HasAudio = true }, from, speaker, voice: original.VoiceClarity);
         var newMedia = project.Timeline.FindMedia(newClip.MediaId)!;
@@ -78,8 +137,9 @@ public static class PodcastReplacement
         newClip.Duration = duration;
         newClip.Volume = original.Volume;
         newClip.Denoise = original.Denoise;
+        newClip.SoundPreset = original.SoundPreset;
         newClip.AudioFadeIn = newClip.AudioFadeOut = fade;
-        newMedia.TranscriptUsesSegments = true;
+        newMedia.TranscriptUsesSegments = replacementText.Trim().Any(char.IsWhiteSpace);
         newMedia.PodcastTranscript = new Transcript { Words = new() { new() { Start = 0, End = duration, Text = replacementText } } };
 
         double start = original.Start, end = original.End;

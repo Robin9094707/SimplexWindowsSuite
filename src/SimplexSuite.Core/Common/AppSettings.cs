@@ -10,6 +10,12 @@ public sealed class AppSettings
     public string Backdrop { get; set; } = "Mica";          // Mica | MicaAlt | Acrylic | None
     public string? FfmpegPath { get; set; }
     public string WhisperModel { get; set; } = "ggml-base.bin";
+    public string WhisperLiveModel { get; set; } = "ggml-tiny.bin";
+    public string? WhisperEditorModel { get; set; }
+    public string? WhisperCaptionModel { get; set; }
+    public string RetakeDenoiseModel { get; set; } = "standard";
+    public string? LocalSummaryModel { get; set; }
+    public int SummaryHighlights { get; set; } = 8;
     public string WhisperLanguage { get; set; } = "de";
     public int WhisperThreads { get; set; } = Math.Max(1, Environment.ProcessorCount - 1);
     public bool WhisperVerbatim { get; set; } = true;

@@ -37,7 +37,8 @@ public sealed partial class StudioPage : Page, IDisposable
     internal bool Recording => _capture != null;
     internal bool Busy => _work != null || _stopping;
 
-    private sealed record MicRow(ComboBox Device, TextBox Name, ProgressBar Meter, ToggleButtonAdapter Mute, TextBlock State);
+    private sealed record MicRow(ComboBox Device, TextBox Name, ProgressBar Meter, ToggleButtonAdapter Mute,
+        TextBlock State, Border Card, TextBlock Identity);
 
     public StudioPage()
     {
@@ -76,8 +77,9 @@ public sealed partial class StudioPage : Page, IDisposable
     {
         double width = Math.Max(0, Math.Min(1440, e.NewSize.Width - 16));
         StudioContent.Width = width;
+        RecordingToolbar.Width = LivePanel.Width = Math.Max(0, width - 40);
         bool stacked = width < 890;
-        CameraColumn.Width = stacked ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
+        CameraColumn.Width = stacked || Recording || _stopping ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
         Grid.SetColumn(CameraCard, stacked ? 0 : 1);
         Grid.SetRow(CameraCard, stacked ? 1 : 0);
     }
@@ -118,19 +120,28 @@ public sealed partial class StudioPage : Page, IDisposable
         if (_capture is { } take && !_stopping)
         {
             TickLiveSpeech(take.Elapsed);
-            ClockText.Text = TimeFormat.Format(take.Elapsed, false);
+            ClockText.Text = TimeFormat.Format(_takeBase + take.Elapsed, false);
+            var active = new List<string>();
             for (int i = 0; i < _rows.Count; i++)
             {
                 var row = _rows[i];
+                var slot = _settings.ActiveHost.Mics[i];
                 row.Meter.Value = take.Peak(i) * 100;
-                if (take.Missing(i)) row.State.Text = "Getrennt";
-                else if (row.Mute.Value) row.State.Text = "Stumm";
-                else if (row.Meter.Value >= 98) row.State.Text = "Übersteuert";
-                else row.State.Text = "";
+                bool speaking = !row.Mute.Value && !take.Missing(i) && take.IsSpeaking(i);
+                string state = take.Missing(i) ? "Getrennt" : row.Mute.Value ? "Stumm"
+                    : slot.DeviceId == null ? "Ohne Gerät" : row.Meter.Value >= 98 ? "Übersteuert"
+                    : speaking ? "Spricht" : "Bereit";
+                if (row.State.Text != state)
+                {
+                    row.State.Text = state;
+                    row.Card.BorderBrush = Ui.ThemeBrush(state == "Übersteuert" ? "SystemFillColorCautionBrush"
+                        : speaking ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush");
+                    row.State.Foreground = state is "Spricht" or "Übersteuert" ? row.Card.BorderBrush
+                        : Ui.ThemeBrush("TextFillColorSecondaryBrush");
+                }
+                if (speaking) active.Add(row.Identity.Text);
             }
-            var speaking = _rows.Select((row, i) => (row.Name.Text, Peak: take.Peak(i)))
-                .Where(m => m.Peak >= 0.045).OrderByDescending(m => m.Peak).Select(m => m.Text).ToArray();
-            SpeakingNow.Text = speaking.Length == 0 ? "Sprechpause" : "Aktiv: " + string.Join(" · ", speaking);
+            SpeakingNow.Text = active.Count == 0 ? "Sprechpause" : string.Join(" · ", active);
             if (take.CameraFailed) DevicesText.Text = "Eine Kamera hat die Aufnahme unterbrochen.";
         }
         else if (!Busy && DateTime.UtcNow >= _nextDeviceCheck)
@@ -214,7 +225,10 @@ public sealed partial class StudioPage : Page, IDisposable
             var meter = new ProgressBar { Maximum = 100, IsIndeterminate = false, VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(meter, $"Pegel Mikrofon {i + 1}");
             var mute = new ToggleButtonAdapter(slot.Muted);
-            var state = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            var state = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center, MinWidth = 94, TextAlignment = TextAlignment.Right };
+            var identity = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Visibility = Visibility.Collapsed };
             device.SelectionChanged += (_, _) =>
             {
                 if (_form || Recording) return;
@@ -253,18 +267,23 @@ public sealed partial class StudioPage : Page, IDisposable
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetColumn(name, 1);
+            Grid.SetColumnSpan(identity, 2);
             Grid.SetColumn(mute.Button, 2);
             Grid.SetRow(meter, 1);
             Grid.SetColumnSpan(meter, 2);
             Grid.SetRow(state, 1);
             Grid.SetColumn(state, 2);
+            grid.Children.Add(identity);
             grid.Children.Add(device);
             grid.Children.Add(name);
             grid.Children.Add(mute.Button);
             grid.Children.Add(meter);
             grid.Children.Add(state);
-            MicRows.Children.Add(grid);
-            _rows.Add(new MicRow(device, name, meter, mute, state));
+            var card = new Border { Child = grid, Padding = new Thickness(9, 5, 9, 5), CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1), BorderBrush = Ui.ThemeBrush("CardStrokeColorDefaultBrush"),
+                Background = Ui.ThemeBrush("SubtleFillColorSecondaryBrush") };
+            MicRows.Children.Add(card);
+            _rows.Add(new MicRow(device, name, meter, mute, state, card, identity));
         }
         _form = false;
     }
@@ -351,10 +370,9 @@ public sealed partial class StudioPage : Page, IDisposable
         _form = true;
         try
         {
-            var projects = Store.List();
-            ProjectBox.ItemsSource = projects;
-            ProjectBox.SelectedItem = projects.FirstOrDefault(pr => pr.Id == Project?.Id);
+            BuildProjectRows();
         }
+        catch (Exception ex) { Ui.Error("Projektliste laden", ex); }
         finally { _form = false; }
         UpdateControls();
         if (!Recording && !_stopping) ShowSavedLiveSpeech();
@@ -362,15 +380,8 @@ public sealed partial class StudioPage : Page, IDisposable
 
     private void Project_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_form || Recording || Busy || ProjectBox.SelectedItem is not PodcastProjectInfo selection) return;
-        try
-        {
-            if (Project?.Id != selection.Id) Project = Store.Load(selection.Id);
-            _settings.LastProject = Project?.Id;
-            SavePreferences();
-            UpdateControls();
-            ShowSavedLiveSpeech();
-        }
+        if (_form || Recording || Busy || ProjectBox.SelectedItem is not ListViewItem { Tag: PodcastProjectInfo selection }) return;
+        try { OpenProject(selection.Id); }
         catch (Exception ex) { Ui.Error("Podcast öffnen", ex); RefreshProjectList(); }
     }
 
@@ -381,7 +392,8 @@ public sealed partial class StudioPage : Page, IDisposable
         var created = new PodcastProject
         {
             Name = name, Host = _settings.ActiveHost.Name,
-            LiveTranscriptMode = "local", FinalTranscriptProvider = "local",
+            FolderId = (FolderBox.SelectedItem as ProjectFilter)?.Folder,
+            LiveTranscriptMode = "off", FinalTranscriptProvider = "off",
         };
         Store.Save(created);
         Project = created;
@@ -398,10 +410,9 @@ public sealed partial class StudioPage : Page, IDisposable
         catch (Exception ex) { Ui.Error("Podcast anlegen", ex); }
     }
 
-    private async void Rename_Click(object sender, RoutedEventArgs e)
+    private async Task RenameProjectAsync(Guid id)
     {
-        if (Project == null) return;
-        var project = Project;
+        var project = Project?.Id == id ? Project : Store.Load(id);
         string? name = (await Ui.InputAsync("Podcast umbenennen", "Titel der Folge", project.Name))?.Trim();
         if (string.IsNullOrEmpty(name) || name == project.Name) return;
         string previous = project.Name;
@@ -414,24 +425,28 @@ public sealed partial class StudioPage : Page, IDisposable
         catch (Exception ex) { project.Name = previous; Ui.Error("Podcast umbenennen", ex); }
     }
 
-    private async void Delete_Click(object sender, RoutedEventArgs e)
+    private async Task DeleteProjectAsync(Guid id)
     {
-        if (Project == null) return;
-        var project = Project;
+        var project = Project?.Id == id ? Project : Store.Load(id);
         if (!await Ui.ConfirmAsync("Podcast löschen?", $"„{project.Name}“ wird zusammen mit seinen Aufnahmen in „Gelöschte Projekte“ verschoben.", "Löschen")) return;
         try
         {
-            App.MainWindow?.ReleaseEditor();
             Store.Delete(project.Id);
-            Project = null;
-            _settings.LastProject = null;
-            SavePreferences();
+            if (Project?.Id == project.Id)
+            {
+                App.MainWindow?.ReleaseEditor();
+                Project = null;
+                _settings.LastProject = null;
+                SavePreferences();
+            }
             RefreshProjectList();
         }
         catch (Exception ex) { Ui.Error("Podcast löschen", ex); }
     }
 
-    private void Folder_Click(object sender, RoutedEventArgs e)
+    private void Folder_Click(object sender, RoutedEventArgs e) => OpenProjectDirectory();
+
+    private void OpenProjectDirectory()
     {
         var folder = Project == null ? Store.Root : Store.ProjectDirectory(Project.Id);
         Directory.CreateDirectory(folder);
@@ -442,6 +457,11 @@ public sealed partial class StudioPage : Page, IDisposable
     {
         bool recording = Recording;
         bool busy = Busy;
+        ProjectCard.Visibility = ProfileControls.Visibility = CameraCard.Visibility = ClarityBox.Visibility = BleedBox.Visibility =
+            recording || _stopping ? Visibility.Collapsed : Visibility.Visible;
+        if (recording || _stopping) CameraColumn.Width = new GridLength(0);
+        else CameraColumn.Width = StudioContent.Width < 890 ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
+        ActiveEpisodeTitle.Text = Project?.Name ?? "Aufnahmestudio";
         ProjectControls.IsHitTestVisible = !recording && !busy;
         ProjectBox.IsEnabled = !recording && !busy;
         CameraPanel.IsHitTestVisible = !recording && !busy;
@@ -450,13 +470,24 @@ public sealed partial class StudioPage : Page, IDisposable
             box.IsEnabled = !recording && !busy;
         ProfileBox.IsEnabled = ProfileButton.IsEnabled = !recording && !busy;
         ClarityBox.IsEnabled = BleedBox.IsEnabled = !recording && !busy;
-        foreach (var row in _rows)
+        for (int i = 0; i < _rows.Count; i++)
         {
+            var row = _rows[i];
             row.Device.IsEnabled = row.Name.IsEnabled = !recording && !busy;
+            row.Device.Visibility = row.Name.Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
+            row.Identity.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+            var slot = _settings.ActiveHost.Mics[i];
+            var device = (row.Device.SelectedItem as StudioDevice)?.Name ?? "Kein Mikrofon";
+            row.Identity.Text = $"{i + 1} · {slot.Name}  |  {device}";
             row.Mute.Button.IsEnabled = !busy;
-            if (!recording) { row.Meter.Value = 0; row.State.Text = ""; }
+            if (!recording)
+            {
+                row.Meter.Value = 0;
+                row.State.Text = "";
+                row.Card.BorderBrush = Ui.ThemeBrush("CardStrokeColorDefaultBrush");
+            }
         }
-        RenameButton.IsEnabled = DeleteButton.IsEnabled = EditorButton.IsEnabled = Project != null && !recording && !busy;
+        EditorButton.IsEnabled = Project != null && !recording && !busy;
         SpeechSettings.IsEnabled = Project != null && !recording && !busy;
         ProjectDetails.Text = Project is { } project
             ? $"{project.Host}  ·  {TimeFormat.Format(project.Timeline.Duration, false)}  ·  {project.Timeline.Tracks.Sum(t => t.Clips.Count)} Clips  ·  Bearbeitet {project.Modified.ToLocalTime():dd.MM.yyyy HH:mm}"
@@ -515,6 +546,7 @@ public sealed partial class StudioPage : Page, IDisposable
             }
             _capture = take;
             UpdateControls();
+            StudioViewport.ChangeView(null, 0, null, true);
             StatusText.Text = take.Errors.Count == 0
                 ? "Aufnahme läuft · Bildschirm und PC bleiben wach."
                 : "Aufnahme läuft · " + string.Join(" · ", take.Errors);
@@ -557,8 +589,13 @@ public sealed partial class StudioPage : Page, IDisposable
             foreach (var (effect, file, at) in _soundEvents)
                 project.AddMedia(project.TrackFor("sounds", "Soundeffekte", TrackKind.Audio), file, effect.Name,
                     new MediaInfo { HasAudio = true, Kind = MediaKind.Audio, Duration = effect.Duration }, _takeBase + at);
+            var devices = _microphones.ToDictionary(m => m.Id, m => m.Name);
+            var recording = new PodcastRecording(take.Id, captures.Select(c => c.Offset + c.Info.Duration).DefaultIfEmpty(0).Max(),
+                captures.Where(c => c.Voice).Select(c => new RecordingMicrophone(c.Name, c.Key[4..],
+                    devices.GetValueOrDefault(c.Key[4..], c.Name), c.Info.Duration)).ToArray());
+            if (recording.Seconds > 0) project.Recordings.Add(recording);
             try { Store.Save(project); }
-            catch { project.Timeline = previous; throw; }
+            catch { project.Recordings.Remove(recording); project.Timeline = previous; throw; }
             if (_settings.ReduceBleed && mics.Count > 1)
             {
                 StatusText.Text = "Übersprechen wird reduziert …";
@@ -570,7 +607,9 @@ public sealed partial class StudioPage : Page, IDisposable
                 catch (Exception ex) { App.MainWindow?.ShowError("Mikrofone entkoppeln", ex.Message); }
             }
             await StopLiveSpeechAsync(complete: true);
-            if (_liveLines.Count > 0) project.LastLiveTranscript = LiveTranscriptText();
+            if (_liveLines.Count > 0)
+                project.LastLiveTranscript = string.IsNullOrWhiteSpace(project.LastLiveTranscript) ? LiveTranscriptText()
+                    : project.LastLiveTranscript + Environment.NewLine + LiveTranscriptText();
             Store.Save(project);
             if (project.EffectiveFinalProvider != "off" && mics.Count > 0)
             {

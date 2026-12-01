@@ -65,3 +65,12 @@ Die Übersicht bietet **Satz hören**, **Sprecher hören** und **Protokoll**. Pr
 Die Optionen pro Folge trennen Live-Vorschau und finales Transkript. Für Live nach Sprechpausen oder die Endfassung stehen lokale Modelle und mehrere OpenAI-Dateimodelle zur Wahl. Beim optionalen OpenAI-Wortstrom ersetzen endgültige Ereignisse die laufenden Entwürfe. Der Preis in den Dropdowns gilt pro gesendeter Audiominute und Mikrofon. Bei Cloud-Dateimodellen ohne genaue Wortzeitmarken erscheinen zeitlich zugeordnete Abschnitte. Wortgenauer Schnitt und Untertitel sind mit einer lokalen Endfassung oder dem auslaufenden Cloud-Modell Whisper verfügbar.
 
 **Einstellungen → Studio-Farben** ändert die Akzente fürs Aufnehmen und Abspielen. Modell-Downloads zeigen ihren Fortschritt auch oberhalb der Modellliste.
+
+## Aufnahmestudio und lokale Modelle
+
+- Projektordner werden im Studio verwaltet. Folgen behalten ihre Medien und Projekt-ID beim Verschieben. Die Statistik zählt parallele Tonspuren nur einmal zur Gesamtaufnahmezeit.
+- In den **Einstellungen** lassen sich Whisper-Modelle für Live-Transkript, Endfassung, Schnitt und Untertitel getrennt auswählen und herunterladen. Tiny (Q5) benötigt rund 31 MB. Lokal erscheinen kurze Sprechabschnitte. Das Studio zeigt die vier neuesten Zeilen, das Projekt speichert den erhaltenen Text.
+- **Transkription & OpenAI für dieses Projekt** schaltet Live-Transkription und Endfassung unabhängig voneinander ein. OpenAI braucht weiterhin eine Freigabe je Folge und einen Schlüssel. Lokale Zusammenfassungen verwenden Originalzitate oder auf Wunsch ein lokal installiertes GGUF-Modell in Ollama.
+- Im Schnitt Wörter im Transkript markieren und **Neu einsprechen** wählen. Nach dem Countdown läuft die Aufnahme exakt für die markierte Zeit. Der Pegelabgleich und die kurzen Übergänge bleiben lokal. Unter **Neuaufnahme angleichen** können zusätzlich RNNoise-Modelle installiert werden. Vor dem Einsetzen lässt sich der Übergang im Satz anhören.
+- **Bild einblenden** legt Bilder einschließlich transparenter PNGs am Abspielkopf ab. **Sound** kopiert eigene Audioeffekte ins Projekt. Im Clip-Inspektor stehen Klangprofile, Lautstärke, Übergänge und Vorhören zur Verfügung. Spuren lassen sich im Kopf umbenennen oder am Symbol verschieben.
+- Nach dem Wechsel auf diese Version lädt **Einstellungen → Nach Updates suchen** die Portable-EXE des nächsten GitHub-Releases, prüft die SHA-256-Prüfsumme und startet das Studio neu. Windows speichert die Projekte und Modelle getrennt vom Programm.

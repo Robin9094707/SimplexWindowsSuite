@@ -11,6 +11,11 @@ public sealed class PodcastProject
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Host { get; set; } = "";
+    public Guid? FolderId { get; set; }
+    public List<PodcastRecording> Recordings { get; set; } = new();
+    public string? LiveLocalModel { get; set; }
+    public string? FinalLocalModel { get; set; }
+    public bool AutoLocalSummary { get; set; }
     public string LiveTranscriptMode { get; set; } = "off";
     public bool FinalLocalTranscript { get; set; }
     public string? FinalTranscriptProvider { get; set; }
@@ -139,7 +144,8 @@ public sealed class PodcastProjects
                 var node = doc.RootElement;
                 projects.Add(new PodcastProjectInfo(id, node.GetProperty("Name").GetString() ?? "Podcast",
                     node.TryGetProperty("Host", out var host) ? host.GetString() ?? "" : "",
-                    node.GetProperty("Modified").GetDateTimeOffset()));
+                    node.GetProperty("Modified").GetDateTimeOffset(),
+                    node.TryGetProperty("FolderId", out var group) && group.ValueKind == JsonValueKind.String && group.TryGetGuid(out var folderId) ? folderId : null));
             }
             catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException)
             {
@@ -208,7 +214,7 @@ public sealed class PodcastProjects
     }
 }
 
-public sealed record PodcastProjectInfo(Guid Id, string Name, string Host, DateTimeOffset Modified)
+public sealed record PodcastProjectInfo(Guid Id, string Name, string Host, DateTimeOffset Modified, Guid? FolderId = null)
 {
     public override string ToString() => string.IsNullOrWhiteSpace(Host) ? Name : $"{Name} · {Host}";
 }
@@ -217,6 +223,7 @@ public sealed class PodcastPreferences
 {
     public Guid? LastProject { get; set; }
     public Guid? HostId { get; set; }
+    public List<PodcastFolder> Folders { get; set; } = new();
     public List<HostProfile> Hosts { get; set; } = new();
     public List<SoundPad> Sounds { get; set; } = new();
     public string? Camera1 { get; set; }
@@ -253,4 +260,49 @@ public sealed class SoundPad
     public string Name { get; set; } = "";
     public string File { get; set; } = "";
     public double Duration { get; set; }
+}
+
+public sealed record PodcastFolder(Guid Id, string Name)
+{
+    public override string ToString() => Name;
+}
+
+public sealed record RecordingMicrophone(string Speaker, string DeviceId, string Device, double Seconds);
+public sealed record PodcastRecording(Guid Id, double Seconds, IReadOnlyList<RecordingMicrophone> Microphones);
+
+public sealed record RecordingTotal(string Name, int Takes, double Seconds);
+public sealed record PodcastStatistics(int Projects, int Takes, double Seconds,
+    IReadOnlyList<RecordingTotal> Speakers, IReadOnlyList<RecordingTotal> Microphones)
+{
+    public static PodcastStatistics From(IEnumerable<PodcastProject> projects)
+    {
+        var episodes = projects.ToArray();
+        var takes = episodes.SelectMany(RecordingsIn).ToArray();
+        var mics = takes.SelectMany(take => take.Microphones.Select(mic => (take.Id, Mic: mic))).ToArray();
+        var speakers = mics.GroupBy(m => m.Mic.Speaker, StringComparer.CurrentCultureIgnoreCase)
+            .Select(g => new RecordingTotal(g.Key, g.Select(m => m.Id).Distinct().Count(),
+                g.GroupBy(m => m.Id).Sum(session => session.Max(m => m.Mic.Seconds))));
+        var devices = mics.GroupBy(m => m.Mic.DeviceId, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new RecordingTotal(g.Last().Mic.Device, g.Select(m => m.Id).Distinct().Count(), g.Sum(m => m.Mic.Seconds)));
+        return new PodcastStatistics(episodes.Length, takes.Length, takes.Sum(t => t.Seconds),
+            speakers.OrderByDescending(s => s.Seconds).ToArray(), devices.OrderByDescending(m => m.Seconds).ToArray());
+    }
+
+    private static IEnumerable<PodcastRecording> RecordingsIn(PodcastProject project)
+    {
+        var saved = project.Recordings.Select(r => r.Id).ToHashSet();
+        foreach (var take in project.Recordings) yield return take;
+
+        var tracks = project.Timeline.Tracks.Where(t => t.PodcastKey?.StartsWith("mic:", StringComparison.Ordinal) == true)
+            .SelectMany(t => t.Clips.Select(c => (MediaId: c.MediaId, Track: t)))
+            .GroupBy(c => c.MediaId).ToDictionary(g => g.Key, g => g.First().Track);
+        foreach (var session in project.Timeline.Media.Where(m => m.SessionId is Guid id && !saved.Contains(id))
+            .GroupBy(m => m.SessionId!.Value))
+        {
+            var microphones = session.Where(m => m.Speaker != null && tracks.ContainsKey(m.Id))
+                .Select(m => new RecordingMicrophone(m.Speaker!, tracks[m.Id].PodcastKey![4..],
+                    m.Name + " (ältere Aufnahme)", m.Duration)).ToArray();
+            yield return new PodcastRecording(session.Key, session.Max(m => m.Duration), microphones);
+        }
+    }
 }

@@ -19,7 +19,9 @@ public sealed partial class TimelineView : UserControl
     public const double RulerHeight = 28;
     private const double EdgePx = 8;
     private VideoProject? _project;
-    private double _pps = 60;
+    private const double DefaultZoom = 32;
+    private const string TrackDrag = "LassMalQuatschen.Track";
+    private double _pps = DefaultZoom;
     private double _playhead;
     private Guid? _selected;
 
@@ -28,6 +30,9 @@ public sealed partial class TimelineView : UserControl
     public (double Start, double End)? Range { get; private set; }
     public event EventHandler? RangeChanged;
     public Func<Track, Clip, MenuFlyout>? ClipMenu { get; set; }
+    public Func<Track, MenuFlyout>? TrackMenu { get; set; }
+    public Action<Guid, Guid, bool>? TrackDropped { get; set; }
+    public Func<bool>? CanEdit { get; set; }
     private DragMode _drag;
     private Clip? _dragClip;
     private Track? _dragTrack;
@@ -84,6 +89,12 @@ public sealed partial class TimelineView : UserControl
         double vw = MainScroll.ViewportWidth;
         if (x < MainScroll.HorizontalOffset || x > MainScroll.HorizontalOffset + vw * 0.95)
             MainScroll.ChangeView(Math.Max(0, x - vw * 0.1), null, null, true);
+    }
+
+    public void ResetZoom()
+    {
+        PixelsPerSecond = DefaultZoom;
+        MainScroll.ChangeView(0, 0, null, true);
     }
 
     public void ZoomToFit()
@@ -209,7 +220,9 @@ public sealed partial class TimelineView : UserControl
 
     private FrameworkElement BuildHeader(Track track, double h)
     {
-        var grid = new Grid { Height = h, Padding = new Thickness(12, 0, 6, 0) };
+        var stripe = _project!.Tracks.IndexOf(track) % 2 == 0 ? Ui.ThemeBrush("SubtleFillColorSecondaryBrush") : null;
+        var grid = new Grid { Height = h, Padding = new Thickness(8, 0, 4, 0),
+            Background = stripe ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent), AllowDrop = true };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -220,25 +233,69 @@ public sealed partial class TimelineView : UserControl
             Foreground = Ui.ThemeBrush("TextFillColorSecondaryBrush"),
             Margin = new Thickness(0, 0, 8, 0),
         };
-        var name = new TextBlock { Text = track.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var name = new TextBlock { Text = track.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        ToolTipService.SetToolTip(name, track.Name);
+        icon.CanDrag = true;
+        ToolTipService.SetToolTip(icon, "Spur verschieben");
+        icon.DragStarting += (_, e) =>
+        {
+            if (CanEdit?.Invoke() == false) { e.Cancel = true; return; }
+            e.Data.SetData(TrackDrag, track.Id.ToString());
+            e.Data.RequestedOperation = DataPackageOperation.Move;
+        };
+        grid.DragOver += (_, e) =>
+        {
+            if (!e.DataView.Contains(TrackDrag) || CanEdit?.Invoke() == false) return;
+            e.AcceptedOperation = DataPackageOperation.Move;
+            e.Handled = true;
+        };
+        grid.Drop += async (_, e) =>
+        {
+            if (!e.DataView.Contains(TrackDrag) || CanEdit?.Invoke() == false) return;
+            e.Handled = true;
+            bool after = e.GetPosition(grid).Y >= h / 2;
+            if (await e.DataView.GetDataAsync(TrackDrag) is string id && Guid.TryParse(id, out var from))
+                TrackDropped?.Invoke(from, track.Id, after);
+        };
         Grid.SetColumn(name, 1);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(buttons, 2);
         if (track.Kind != TrackKind.Audio)
         {
             var eye = SmallToggle(track.Hidden ? "" : "", track.Hidden, "Ausblenden");
-            eye.Click += (_, _) => { EditStarting?.Invoke(this, EventArgs.Empty); track.Hidden = eye.IsChecked == true; Rebuild(); Edited?.Invoke(this, EventArgs.Empty); };
+            eye.Click += (_, _) => { if (CanEdit?.Invoke() == false) return; EditStarting?.Invoke(this, EventArgs.Empty); track.Hidden = eye.IsChecked == true; Rebuild(); Edited?.Invoke(this, EventArgs.Empty); };
             buttons.Children.Add(eye);
         }
         if (track.Kind != TrackKind.Text)
         {
             var mute = SmallToggle(track.Muted ? "" : "", track.Muted, "Stummschalten");
-            mute.Click += (_, _) => { EditStarting?.Invoke(this, EventArgs.Empty); track.Muted = mute.IsChecked == true; Rebuild(); Edited?.Invoke(this, EventArgs.Empty); };
+            mute.Click += (_, _) => { if (CanEdit?.Invoke() == false) return; EditStarting?.Invoke(this, EventArgs.Empty); track.Muted = mute.IsChecked == true; Rebuild(); Edited?.Invoke(this, EventArgs.Empty); };
             buttons.Children.Add(mute);
         }
         var lockB = SmallToggle(track.Locked ? "" : "", track.Locked, "Sperren");
-        lockB.Click += (_, _) => { track.Locked = lockB.IsChecked == true; Rebuild(); };
+        lockB.Click += (_, _) =>
+        {
+            if (CanEdit?.Invoke() == false) return;
+            EditStarting?.Invoke(this, EventArgs.Empty);
+            track.Locked = lockB.IsChecked == true;
+            Rebuild();
+            Edited?.Invoke(this, EventArgs.Empty);
+        };
         buttons.Children.Add(lockB);
+        if (TrackMenu is { } menu)
+        {
+            grid.ContextFlyout = menu(track);
+            var more = new Button { Content = "⋯", Padding = new Thickness(4), MinHeight = 0, MinWidth = 0,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, $"Aktionen für {track.Name}");
+            more.Click += (_, _) => menu(track).ShowAt(more);
+            buttons.Children.Add(more);
+        }
+        var divider = new Rectangle { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+            Fill = Ui.ThemeBrush("DividerStrokeColorDefaultBrush") };
+        Grid.SetColumnSpan(divider, 3);
+        grid.Children.Add(divider);
         grid.Children.Add(icon);
         grid.Children.Add(name);
         grid.Children.Add(buttons);
@@ -579,7 +636,20 @@ public sealed partial class TimelineView : UserControl
 
     private void MainScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        HeaderScroll.ChangeView(null, MainScroll.VerticalOffset, null, true);
+        Canvas.SetTop(HeaderPanel, -MainScroll.VerticalOffset);
+    }
+
+    private void HeaderViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        HeaderPanel.Width = e.NewSize.Width;
+        HeaderViewport.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+    }
+
+    private void HeaderViewport_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        int delta = e.GetCurrentPoint(HeaderViewport).Properties.MouseWheelDelta;
+        MainScroll.ChangeView(null, Math.Clamp(MainScroll.VerticalOffset - delta / 2d, 0, MainScroll.ScrollableHeight), null, true);
+        e.Handled = true;
     }
 
     private void Surface_DragOver(object sender, DragEventArgs e)

@@ -9,10 +9,10 @@
             <ColumnDefinition Width="180" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <ScrollViewer x:Name="HeaderScroll" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Hidden"
-                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <Canvas x:Name="HeaderViewport" Background="Transparent" SizeChanged="HeaderViewport_SizeChanged"
+                PointerWheelChanged="HeaderViewport_PointerWheelChanged">
             <StackPanel x:Name="HeaderPanel" />
-        </ScrollViewer>
+        </Canvas>
         <Rectangle Grid.Column="0" Width="1" HorizontalAlignment="Right" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
         <ScrollViewer x:Name="MainScroll" Grid.Column="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                       VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto" ZoomMode="Disabled"

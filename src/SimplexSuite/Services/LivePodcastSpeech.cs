@@ -18,7 +18,9 @@ internal sealed class LivePodcastSpeech : ILivePodcastSpeech
 {
     private const int SourceRate = 48000;
     private const int Rate = 16000;
-    private const int ChunkSamples = Rate * 8;
+    private const int SilenceLimit = Rate * 2 / 5;
+    private const int PreRoll = Rate / 8;
+    private readonly int _chunkSamples;
     private readonly Channel<AudioChunk> _chunks = Channel.CreateBounded<AudioChunk>(new BoundedChannelOptions(8)
     {
         FullMode = BoundedChannelFullMode.Wait,
@@ -33,15 +35,17 @@ internal sealed class LivePodcastSpeech : ILivePodcastSpeech
     private sealed record AudioChunk(string Speaker, double At, short[] Samples, int Length);
     private sealed class MicBuffer
     {
-        public short[] Active = new short[ChunkSamples];
+        public required short[] Active;
         public int Count, Sum, Pending, QuietSamples;
-        public double At, Energy;
+        public double At;
+        public bool HasVoice;
         public string Speaker = "";
     }
 
     public LivePodcastSpeech(string? key, TranscriptionOptions? local, string language,
         IProgress<LiveSpeechLine> lines, IProgress<string> failures, string cloudModel = PodcastOpenAi.TranscriptionModel)
     {
+        _chunkSamples = local == null ? Rate * 6 : Rate * 7 / 2;
         _worker = Task.Run(async () =>
         {
             try
@@ -69,33 +73,51 @@ internal sealed class LivePodcastSpeech : ILivePodcastSpeech
     // Runs on each device's capture thread. Never waits for recognition or the network.
     public void Add(int slot, string name, byte[] pcm, int count, double at)
     {
-        var mic = _mics.GetOrAdd(slot, _ => new MicBuffer { Speaker = name, At = at });
+        var mic = _mics.GetOrAdd(slot, _ => new MicBuffer { Speaker = name, At = at, Active = new short[_chunkSamples + Rate] });
         double energy = 0;
+        int packetSamples = 0;
         for (int i = 0; i + 1 < count; i += 2)
         {
             mic.Sum += BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i, 2));
             if (++mic.Pending != SourceRate / Rate) continue;
             var value = (short)(mic.Sum / mic.Pending);
             mic.Sum = mic.Pending = 0;
+            if (mic.Count == mic.Active.Length)
+            {
+                mic.HasVoice |= packetSamples > 0 && energy / packetSamples >= 220 * 220;
+                Queue(mic);
+                energy = 0;
+                packetSamples = 0;
+            }
             mic.Active[mic.Count++] = value;
-            mic.Energy += (double)value * value;
             energy += (double)value * value;
-            if (mic.Count == ChunkSamples) Queue(mic);
+            packetSamples++;
         }
-        int samples = count / 6;
-        if (samples > 0) mic.QuietSamples = Math.Sqrt(energy / samples) < 220 ? mic.QuietSamples + samples : 0;
-        if (mic.QuietSamples >= Rate * 0.65 && mic.Count >= Rate) Queue(mic);
+        bool voiced = packetSamples > 0 && energy / packetSamples >= 220 * 220;
+        mic.HasVoice |= voiced;
+        mic.QuietSamples = voiced ? 0 : mic.QuietSamples + packetSamples;
+        if (mic.HasVoice && (mic.Count >= _chunkSamples || mic.QuietSamples >= SilenceLimit && mic.Count >= Rate / 3))
+            Queue(mic);
+        else if (!mic.HasVoice && mic.Count > PreRoll)
+        {
+            int remove = mic.Count - PreRoll;
+            Array.Copy(mic.Active, remove, mic.Active, 0, PreRoll);
+            mic.Count = PreRoll;
+            mic.At += (double)remove / Rate;
+        }
     }
 
     private void Queue(MicBuffer mic)
     {
-        if (mic.Count >= Rate / 3 && Math.Sqrt(mic.Energy / mic.Count) >= 70 &&
-            !_chunks.Writer.TryWrite(new AudioChunk(mic.Speaker, mic.At, mic.Active, mic.Count)))
-            Interlocked.Increment(ref _dropped);
-        mic.Active = new short[ChunkSamples];
+        if (mic.HasVoice && mic.Count >= Rate / 4)
+        {
+            if (!_chunks.Writer.TryWrite(new AudioChunk(mic.Speaker, mic.At, mic.Active, mic.Count)))
+                Interlocked.Increment(ref _dropped);
+            else mic.Active = new short[_chunkSamples + Rate];
+        }
         mic.At += (double)mic.Count / Rate;
         mic.Count = mic.QuietSamples = 0;
-        mic.Energy = 0;
+        mic.HasVoice = false;
     }
 
     public async Task CompleteAsync()

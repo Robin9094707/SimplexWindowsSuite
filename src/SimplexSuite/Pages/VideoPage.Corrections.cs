@@ -81,15 +81,16 @@ public sealed partial class VideoPage
     private async Task ReplaceSpeechAsync(Guid clipId, double from, double to, string speaker)
     {
         if (Busy || _podcast is not { } project || _store is not { } store) return;
-        if (to - from is < 0.075 or > 45)
+        if (to - from is < PodcastReplacement.MinimumSeconds or > 45)
         {
-            await Ui.InfoAsync("Neu einsprechen", "Wähle einen Bereich von 75 Millisekunden bis 45 Sekunden innerhalb eines Clips.");
+            await Ui.InfoAsync("Neu einsprechen", "Wähle einen Bereich von 50 Millisekunden bis 45 Sekunden innerhalb eines Clips.");
             return;
         }
 
         StopPlayback();
         CapturedMedia? raw = null;
         string? fit = null;
+        string? context = null;
         bool keepFit = false;
         try
         {
@@ -100,9 +101,13 @@ public sealed partial class VideoPage
             var savedDevice = originalTrack?.PodcastKey is { } key && key.StartsWith("mic:", StringComparison.Ordinal)
                 ? devices.FirstOrDefault(d => d.Id == key[4..]) : null;
             if (savedDevice != null) device.SelectedItem = savedDevice;
-            var text = new TextBox { Header = "Neuer Wortlaut", MaxLength = 400, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true };
-            var enhance = new CheckBox { Content = "Stimme leicht angleichen und Rauschen reduzieren" };
-            var details = new TextBlock { Text = $"{speaker} · {to - from:0.00} s. Sprich nur den neuen Wortlaut.", TextWrapping = TextWrapping.Wrap };
+            var text = new TextBox { Header = "Neuer Wortlaut", MaxLength = 400, TextWrapping = TextWrapping.Wrap };
+            var model = RetakeModels.Selected;
+            var enhance = new CheckBox { IsChecked = true, Content = model.IsInstalled ? model.Name + " und Pegelabgleich"
+                : "Pegelabgleich (RNNoise-Modell fehlt)" };
+            double seconds = to - from;
+            var details = new TextBlock { Text = $"{speaker} · {seconds:0.000} s. Nach dem Countdown beginnt die Aufnahme und stoppt automatisch.",
+                TextWrapping = TextWrapping.Wrap };
             var dialog = new ContentDialog
             {
                 Title = "Wort oder Satz neu einsprechen",
@@ -113,63 +118,95 @@ public sealed partial class VideoPage
             if (string.IsNullOrWhiteSpace(text.Text)) throw new ArgumentException("Gib den neuen Wortlaut für das Transkript ein.");
             var mic = (StudioDevice)device.SelectedItem;
             var take = new PodcastCapture();
-            take.Start(store, project.Id, new[] { new MicrophoneSlot { DeviceId = mic.Id, Name = speaker } },
-                Array.Empty<StudioDevice?>(), false);
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
             var meter = new ProgressBar { Maximum = 1 };
-            var elapsed = new TextBlock { Text = "00:00.000" };
+            var elapsed = new TextBlock { Text = "3", FontSize = 32, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
             var end = new ContentDialog
             {
-                Title = "Korrektur wird aufgenommen", PrimaryButtonText = "Aufnahme beenden", CloseButtonText = "Verwerfen",
-                Content = new StackPanel { Spacing = 10, Children = { new TextBlock { Text = speaker }, elapsed, meter } },
+                Title = "Neuaufnahme", CloseButtonText = "Abbrechen",
+                Content = new StackPanel { Spacing = 10, Children = {
+                    new TextBlock { Text = text.Text.Trim(), TextWrapping = TextWrapping.Wrap }, elapsed, meter } },
             };
+            var countdown = new System.Diagnostics.Stopwatch();
+            bool started = false, complete = false;
+            Exception? captureError = null;
+            end.Opened += (_, _) => { countdown.Start(); timer.Start(); };
             timer.Tick += (_, _) =>
             {
-                meter.Value = take.Peak(0);
-                elapsed.Text = TimeFormat.Format(take.Elapsed);
-                if (take.Elapsed >= 50) end.Hide();
+                if (!started)
+                {
+                    if (countdown.Elapsed.TotalSeconds < 3)
+                    {
+                        elapsed.Text = Math.Ceiling(3 - countdown.Elapsed.TotalSeconds).ToString("0");
+                        return;
+                    }
+                    elapsed.Text = "Jetzt sprechen";
+                    elapsed.Foreground = Ui.ThemeBrush("SystemFillColorCriticalBrush");
+                    try
+                    {
+                        take.Start(store, project.Id, new[] { new MicrophoneSlot { DeviceId = mic.Id, Name = speaker } },
+                            Array.Empty<StudioDevice?>(), false, durationLimit: seconds);
+                        started = true;
+                    }
+                    catch (Exception ex) { captureError = ex; end.Hide(); }
+                    return;
+                }
+                meter.Value = Math.Clamp(take.Elapsed / seconds, 0, 1);
+                if (take.LimitReached) { complete = true; end.Hide(); }
+                else if (take.Missing(0) || take.Elapsed > seconds + 1.5)
+                {
+                    captureError = new IOException("Das Mikrofon hat die markierte Zeit nicht vollständig aufgenommen.");
+                    end.Hide();
+                }
             };
-            ContentDialogResult result;
             _recordingCorrection = true;
-            timer.Start();
-            try { result = await Ui.ShowDialogAsync(end); }
+            try { await Ui.ShowDialogAsync(end); }
             finally
             {
                 timer.Stop();
-                try { raw = (await take.StopAsync()).FirstOrDefault(); }
+                try { if (started) raw = (await take.StopAsync()).FirstOrDefault(); }
                 finally { _recordingCorrection = false; }
             }
-            if (result != ContentDialogResult.Primary || raw == null) return;
+            if (captureError != null) throw captureError;
+            if (!complete || raw == null) return;
             fit = store.NewMedia(project.Id, ".wav");
             var original = _project.FindClip(clipId)?.Clip;
             var media = original != null ? _project.FindMedia(original.MediaId) : null;
-            var reference = original?.UseIsolation == true ? media?.IsolatedPath ?? media?.Path : media?.Path;
+            var reference = original?.UseIsolation == true && media?.IsolatedPath is { } isolated && File.Exists(isolated)
+                ? isolated : media?.Path;
+            bool preparedEdges = reference != null && File.Exists(reference);
+            string correction = text.Text.Trim();
             double referenceStart = original == null ? 0 : original.In + (from - original.Start) * original.Speed;
             bool prepared = false;
             await RunBusyAsync("Neuaufnahme wird vorbereitet", async (progress, ct) =>
             {
                 await PodcastReplacement.PrepareAsync(raw.Path, fit, to - from, ct, enhance.IsChecked == true,
-                    reference, referenceStart, (to - from) * (original?.Speed ?? 1));
+                    reference, referenceStart, seconds * (original?.Speed ?? 1), model.IsInstalled ? model.Path : null);
+                var previewProject = new PodcastProject { Timeline = _project.DeepClone() };
+                PodcastReplacement.Apply(previewProject, clipId, from, to, fit, correction, speaker, preparedEdges);
+                double previewStart = Math.Max(0, from - 1.4);
+                context = await RenderGraphBuilder.RenderPreviewAsync(previewProject.Timeline, previewStart,
+                    to + 1.4 - previewStart, 1, null, ct, audioOnly: true);
                 prepared = true;
                 progress.Report(1);
             });
             if (!prepared) return;
 
             using var player = new SoundPlayback();
-            var play = new Button { Content = "Neue Aufnahme vorhören" };
-            play.Click += (_, _) => { try { player.Play(fit); } catch (Exception ex) { Ui.Error("Vorhören", ex); } };
+            var play = new Button { Content = "Übergang im Satz anhören" };
+            play.Click += (_, _) => { try { player.Play(context!); } catch (Exception ex) { Ui.Error("Vorhören", ex); } };
             var review = new ContentDialog
             {
                 Title = "Aufnahme einsetzen?",
                 Content = new StackPanel { Spacing = 10, Children = {
-                    new TextBlock { Text = text.Text.Trim(), TextWrapping = TextWrapping.Wrap }, play,
-                    new TextBlock { Text = "Die neue Stimme wird auf die markierte Länge angepasst. Bild und übrige Spuren bleiben synchron.", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = correction, TextWrapping = TextWrapping.Wrap }, play,
+                    new TextBlock { Text = $"Ersatz im markierten Abschnitt · {seconds:0.000} s", TextWrapping = TextWrapping.Wrap },
                 } },
                 PrimaryButtonText = "Einsetzen", CloseButtonText = "Abbrechen",
             };
             if (await Ui.ShowDialogAsync(review) != ContentDialogResult.Primary) return;
             PushUndo();
-            var replacement = PodcastReplacement.Apply(project, clipId, from, to, fit, text.Text.Trim(), speaker);
+            var replacement = PodcastReplacement.Apply(project, clipId, from, to, fit, correction, speaker, preparedEdges);
             keepFit = true;
             Timeline.Rebuild();
             Timeline.Select(replacement.Id);
@@ -184,6 +221,7 @@ public sealed partial class VideoPage
         catch (Exception ex) { Ui.Error("Korrektur neu einsprechen", ex); }
         finally
         {
+            DeletePreview(context);
             if (raw != null) TryDeleteCorrection(raw.Path);
             if (!keepFit && fit != null) TryDeleteCorrection(fit);
         }

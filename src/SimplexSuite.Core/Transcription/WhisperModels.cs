@@ -13,6 +13,7 @@ public static class WhisperModels
 {
     public static readonly IReadOnlyList<WhisperModelInfo> All = new[]
     {
+        new WhisperModelInfo("ggml-tiny-q5_1.bin", "Tiny (Q5)", 31, "≈ 0,4 GB RAM", "Kleiner Download für die Live-Vorschau"),
         new WhisperModelInfo("ggml-tiny.bin", "Tiny", 75, "≈ 0,4 GB RAM", "Sehr schnell, für Entwürfe"),
         new WhisperModelInfo("ggml-base.bin", "Base", 142, "≈ 0,5 GB RAM", "Schnell, gute Grundqualität"),
         new WhisperModelInfo("ggml-small.bin", "Small", 466, "≈ 1 GB RAM", "Ausgewogen – empfohlen für ältere PCs"),
@@ -22,6 +23,15 @@ public static class WhisperModels
     };
 
     public static WhisperModelInfo? Find(string fileName) => All.FirstOrDefault(m => m.FileName == fileName);
+
+    public static bool SuitableForLive(WhisperModelInfo model) =>
+        model.FileName.StartsWith("ggml-tiny", StringComparison.Ordinal) || model.FileName == "ggml-base.bin";
+
+    public static WhisperModelInfo? ResolveInstalled(string? selected, IEnumerable<WhisperModelInfo> candidates, bool useFallback = true)
+    {
+        var available = candidates.Where(model => model.IsInstalled).ToArray();
+        return available.FirstOrDefault(model => model.FileName == selected) ?? (useFallback ? available.FirstOrDefault() : null);
+    }
 
     public static IEnumerable<WhisperModelInfo> Installed => All.Where(m => m.IsInstalled);
 

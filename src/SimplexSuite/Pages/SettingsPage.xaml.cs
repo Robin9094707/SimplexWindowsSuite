@@ -1,11 +1,10 @@
-using System.Net;
-using System.Text.Json;
 using System.Diagnostics;
 using CommunityToolkit.WinUI.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SimplexSuite.Core.Common;
 using SimplexSuite.Core.Media;
+using SimplexSuite.Core.Podcast;
 using SimplexSuite.Core.Transcription;
 using SimplexSuite.Services;
 
@@ -28,6 +27,10 @@ public sealed partial class SettingsPage : Page
         Select(LanguageBox, s.WhisperLanguage);
         ThreadsBox.Value = Math.Clamp(s.WhisperThreads, 1, 6);
         VerbatimSwitch.IsOn = s.WhisperVerbatim;
+        HighlightsBox.Value = Math.Clamp(s.SummaryHighlights, 3, 16);
+        FillSummaryModels(Array.Empty<string>());
+        BuildRetakeModels();
+        RefreshSpeakerModels();
         FfmpegBox.Text = s.FfmpegPath ?? "";
         AboutExpander.Description = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
         DataFolderCard.Description = AppPaths.DataRoot;
@@ -83,11 +86,117 @@ public sealed partial class SettingsPage : Page
         }
         bool old = _loading;
         _loading = true;
-        DefaultModelBox.Items.Clear();
-        foreach (var m in WhisperModels.All)
-            DefaultModelBox.Items.Add(new ComboBoxItem { Content = m.DisplayName + (m.IsInstalled ? "" : " (nicht installiert)"), Tag = m.FileName });
-        Select(DefaultModelBox, AppSettings.Current.WhisperModel);
+        var settings = AppSettings.Current;
+        FillModelBox(DefaultModelBox, WhisperModels.All, settings.WhisperModel);
+        FillModelBox(LiveModelBox, WhisperModels.All.Where(WhisperModels.SuitableForLive), settings.WhisperLiveModel);
+        FillModelBox(EditModelBox, WhisperModels.All, settings.WhisperEditorModel, inherit: true);
+        FillModelBox(CaptionModelBox, WhisperModels.All, settings.WhisperCaptionModel, inherit: true);
         _loading = old;
+    }
+
+    private static void FillModelBox(ComboBox box, IEnumerable<WhisperModelInfo> models, string? selected, bool inherit = false)
+    {
+        box.Items.Clear();
+        if (inherit) box.Items.Add(new ComboBoxItem { Content = "Modell für die Endfassung", Tag = "" });
+        foreach (var model in models)
+            box.Items.Add(new ComboBoxItem { Content = model.DisplayName + (model.IsInstalled ? "" : " (nicht installiert)"), Tag = model.FileName });
+        Select(box, selected ?? "");
+    }
+
+    private void TaskModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || sender is not ComboBox box || TagOf(box) is not string file) return;
+        var settings = AppSettings.Current;
+        if (box == LiveModelBox) settings.WhisperLiveModel = file;
+        if (box == EditModelBox) settings.WhisperEditorModel = file.Length == 0 ? null : file;
+        if (box == CaptionModelBox) settings.WhisperCaptionModel = file.Length == 0 ? null : file;
+        settings.Save();
+    }
+
+    private void FillSummaryModels(IEnumerable<string> available)
+    {
+        var selection = AppSettings.Current.LocalSummaryModel ?? "";
+        bool previous = _loading;
+        _loading = true;
+        SummaryModelBox.Items.Clear();
+        SummaryModelBox.Items.Add(new ComboBoxItem { Tag = "", Content = "Originalzitate · direkt im Studio" });
+        var models = available.Concat(new[] { selection }).Where(m => m.Length > 0).Distinct(StringComparer.Ordinal);
+        foreach (var model in models)
+            SummaryModelBox.Items.Add(new ComboBoxItem { Tag = model, Content = model });
+        Select(SummaryModelBox, selection);
+        _loading = previous;
+    }
+
+    private void SummaryModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || TagOf(SummaryModelBox) is not string model) return;
+        AppSettings.Current.LocalSummaryModel = model.Length == 0 ? null : model;
+        AppSettings.Current.Save();
+    }
+
+    private async void SummaryModels_Click(object sender, RoutedEventArgs e)
+    {
+        SummaryModelsButton.IsEnabled = false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        try
+        {
+            var models = await LocalPodcastSummary.ModelsAsync(timeout.Token);
+            FillSummaryModels(models);
+            if (models.Length == 0) await Ui.InfoAsync("Keine lokalen Modelle", "Ollama meldet keine installierten GGUF-Modelle.");
+        }
+        catch (Exception ex) { Ui.Error("Lokale Ollama-Modelle laden", ex); }
+        finally { SummaryModelsButton.IsEnabled = true; }
+    }
+
+    private void Highlights_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_loading || !double.IsFinite(args.NewValue)) return;
+        AppSettings.Current.SummaryHighlights = (int)Math.Clamp(args.NewValue, 3, 16);
+        AppSettings.Current.Save();
+    }
+
+    private void BuildRetakeModels()
+    {
+        bool loading = _loading;
+        _loading = true;
+        RetakeModelBox.Items.Clear();
+        foreach (var model in RetakeModels.All)
+            RetakeModelBox.Items.Add(new ComboBoxItem { Tag = model.Id, Content = model.Name + (model.IsInstalled ? "" : " (fehlt)") });
+        Select(RetakeModelBox, RetakeModels.Selected.Id);
+        RetakeDownloadButton.IsEnabled = !RetakeModels.Selected.IsInstalled;
+        _loading = loading;
+    }
+
+    private void RetakeModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || TagOf(RetakeModelBox) is not string model) return;
+        AppSettings.Current.RetakeDenoiseModel = model;
+        AppSettings.Current.Save();
+        RetakeDownloadButton.IsEnabled = !RetakeModels.Selected.IsInstalled;
+    }
+
+    private async void RetakeModelDownload_Click(object sender, RoutedEventArgs e)
+    {
+        var model = RetakeModels.Selected;
+        RetakeDownloadButton.IsEnabled = RetakeModelBox.IsEnabled = false;
+        try { await RetakeModels.InstallAsync(model, CancellationToken.None); Ui.Success("Rauschmodell installiert", model.Name); }
+        catch (Exception ex) { Ui.Error("Rauschmodell herunterladen", ex); }
+        finally { RetakeModelBox.IsEnabled = true; BuildRetakeModels(); }
+    }
+
+    private void RefreshSpeakerModels()
+    {
+        SpeakerModelButton.IsEnabled = !PodcastSpeakers.ModelsInstalled;
+        SpeakerModelButton.Content = PodcastSpeakers.ModelsInstalled ? "Installiert" : "Modelle herunterladen";
+    }
+
+    private async void SpeakerModels_Click(object sender, RoutedEventArgs e)
+    {
+        SpeakerModelButton.IsEnabled = false;
+        SpeakerModelButton.Content = "Wird heruntergeladen …";
+        try { await PodcastSpeakers.InstallModelsAsync(CancellationToken.None); }
+        catch (Exception ex) { Ui.Error("Sprechermodelle herunterladen", ex); }
+        finally { RefreshSpeakerModels(); }
     }
 
     private async Task DownloadAsync(WhisperModelInfo m)
@@ -239,48 +348,36 @@ public sealed partial class SettingsPage : Page
 
     private async void Update_Click(object sender, RoutedEventArgs e)
     {
-        const string repository = "Robin9094707/SimplexWindowsSuite";
-        const string assetPrefix = "LassMalQuatschen-Portable-";
         UpdateButton.IsEnabled = false;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("LassMalQuatschen");
-            using var response = await http.GetAsync($"https://api.github.com/repos/{repository}/releases/latest");
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            using var lookup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var release = await PodcastUpdates.LatestAsync(lookup.Token);
+            if (release == null)
             {
-                await Ui.InfoAsync("Updates", "Es ist noch kein öffentliches Podcast-Release verfügbar.");
-                return;
-            }
-            response.EnsureSuccessStatusCode();
-            using var release = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-            var root = release.RootElement;
-            var asset = root.GetProperty("assets").EnumerateArray().FirstOrDefault(a =>
-            {
-                var name = a.GetProperty("name").GetString() ?? "";
-                return name.StartsWith(assetPrefix, StringComparison.Ordinal) && name.EndsWith("-x64.exe", StringComparison.Ordinal);
-            });
-            if (asset.ValueKind == JsonValueKind.Undefined ||
-                !Version.TryParse(root.GetProperty("tag_name").GetString()?.TrimStart('v'), out var latest))
-            {
-                await Ui.InfoAsync("Updates", "Für das Podcast-Studio ist noch kein portables Release verfügbar.");
+                await Ui.InfoAsync("Updates", "Es ist noch kein portables Podcast-Release verfügbar.");
                 return;
             }
             var current = typeof(App).Assembly.GetName().Version ?? new Version(2, 0, 0);
-            if (latest <= new Version(current.Major, current.Minor, Math.Max(0, current.Build)))
+            if (release.Version <= new Version(current.Major, current.Minor, Math.Max(0, current.Build)))
             {
                 await Ui.InfoAsync("Updates", "Dein Podcast-Studio ist aktuell.");
                 return;
             }
-            var url = asset.GetProperty("browser_download_url").GetString() ?? "";
-            if (!url.StartsWith($"https://github.com/{repository}/releases/download/", StringComparison.Ordinal))
-                throw new InvalidDataException("Der Download-Link stammt aus einem anderen Repository.");
-            if (await Ui.ConfirmAsync($"Version {latest} verfügbar",
-                "Lade die neue Portable-EXE herunter. Schließe danach die aktuelle Version und öffne die neue Datei.", "Portable laden"))
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            if (!await Ui.ConfirmAsync($"Version {release.Version} verfügbar",
+                $"Das Studio lädt {release.Size / (1024d * 1024):0} MB von GitHub, prüft das Paket und startet anschließend neu.",
+                "Update installieren")) return;
+            using var transfer = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+            var progress = new Progress<double>(value => UpdateButton.Content = $"Download · {value:P0}");
+            UpdateButton.Content = "Download wird vorbereitet …";
+            var launcher = await PodcastUpdates.DownloadAsync(release, progress, transfer.Token);
+            UpdateButton.Content = "Portable-Paket wird geprüft …";
+            await PodcastUpdates.VerifyPackageAsync(launcher, transfer.Token);
+            if (App.MainWindow == null || !App.MainWindow.RestartAfterUpdate(launcher))
+                await Ui.InfoAsync("Update bereit", "Beende die laufende Aufnahme oder den laufenden Schnittvorgang und starte das Update erneut.");
         }
-        catch (Exception ex) { Ui.Error("Nach Updates suchen", ex); }
-        finally { UpdateButton.IsEnabled = true; }
+        catch (Exception ex) { Ui.Error("Podcast-Studio aktualisieren", ex); }
+        finally { UpdateButton.Content = "Nach Updates suchen"; UpdateButton.IsEnabled = true; }
     }
 
     private void DataFolder_Click(object sender, RoutedEventArgs e)
