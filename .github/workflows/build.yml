@@ -42,11 +42,18 @@ jobs:
           $tools = "$env:RUNNER_TEMP/ffmpeg"
           New-Item -ItemType Directory -Force -Path $tools | Out-Null
           $zip = "$env:RUNNER_TEMP/ffmpeg.zip"
-          Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
-          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/extract-ffmpeg" -Force
-          $bin = (Get-ChildItem "$env:RUNNER_TEMP/extract-ffmpeg" -Directory | Select-Object -First 1).FullName
-          Copy-Item "$bin/bin/ffmpeg.exe","$bin/bin/ffprobe.exe" $tools
-          Copy-Item "$bin/LICENSE" "$tools/FFMPEG-LICENSE.txt"
+          try {
+            Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zip
+          } catch {
+            Write-Host "BtbN nicht erreichbar, nutze Gyan Essentials"
+            Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
+          }
+          $extract = "$env:RUNNER_TEMP/extract-ffmpeg"
+          Expand-Archive $zip -DestinationPath $extract -Force
+          Get-ChildItem $extract -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination $tools
+          $license = Get-ChildItem $extract -Recurse -File -Filter LICENSE* | Select-Object -First 1
+          if ($license) { Copy-Item $license.FullName "$tools/FFMPEG-LICENSE.txt" }
+          if (-not (Test-Path "$tools/ffmpeg.exe") -or -not (Test-Path "$tools/ffprobe.exe")) { throw "FFmpeg-Paket unvollständig" }
           & "$tools/ffmpeg.exe" -hide_banner -version | Select-Object -First 1
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg konnte nicht gestartet werden" }
           $tools >> $env:GITHUB_PATH

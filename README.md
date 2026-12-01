@@ -34,7 +34,7 @@ Die bis zu acht Soundboard-Slots lassen sich mit einer Datei belegen. Im Stream 
 
 Projekte, Profile und Audio bleiben auf dem PC. Im Studio öffnet **Projektordner** den Speicherort. Gelöschte Projekte werden nach Bestätigung in **Gelöschte Projekte** verschoben. Spracherkennung verarbeitet die Aufnahmen auf dem PC. Der Modell-Download sowie die Update-Prüfung benötigen Internet.
 
-Der Windows-Workflow baut die App inklusive .NET, Windows App SDK, FFmpeg und Whisper-Laufzeit. Der Standardbranch und Versions-Tags `v2.x.y` veröffentlichen EXE und ZIP nach erfolgreichem Build. Die FFmpeg-Binärdateien stammen aus dem Gyan-Essentials-Build. Lizenzinformationen liegen im ausgelieferten FFmpeg-Ordner.
+Der Windows-Workflow baut die App inklusive .NET, Windows App SDK, FFmpeg und Whisper-Laufzeit. Der Standardbranch und Versions-Tags `v2.x.y` veröffentlichen EXE und ZIP nach erfolgreichem Build. Die FFmpeg-Binärdateien stammen aus BtbN (ersatzweise Gyan Essentials). Lizenzinformationen liegen im ausgelieferten FFmpeg-Ordner.
 
 ```powershell
 dotnet test tests/SimplexSuite.Core.Tests -c Release
