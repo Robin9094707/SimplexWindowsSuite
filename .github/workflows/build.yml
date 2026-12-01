@@ -54,8 +54,9 @@ jobs:
           $license = Get-ChildItem $extract -Recurse -File -Filter LICENSE* | Select-Object -First 1
           if ($license) { Copy-Item $license.FullName "$tools/FFMPEG-LICENSE.txt" }
           if (-not (Test-Path "$tools/ffmpeg.exe") -or -not (Test-Path "$tools/ffprobe.exe")) { throw "FFmpeg-Paket unvollständig" }
-          & "$tools/ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+          $ffmpegVersion = & "$tools/ffmpeg.exe" -hide_banner -version
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg konnte nicht gestartet werden" }
+          Write-Host $ffmpegVersion[0]
           $tools >> $env:GITHUB_PATH
 
       - name: Kern- und Medienintegrationstests
