@@ -7,7 +7,8 @@ public static class AppPaths
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SimplexSuite"));
 
     public static string ModelsDir => Ensure(Path.Combine(DataRoot, "models"));
-    public static string TempDir => Ensure(Path.Combine(Path.GetTempPath(), "SimplexSuite"));
+    private static readonly string ProcessTemp = Path.Combine(Path.GetTempPath(), "LassMalQuatschen", $"{Environment.ProcessId}-{Guid.NewGuid():N}");
+    public static string TempDir => Ensure(ProcessTemp);
     public static string SettingsFile => Path.Combine(DataRoot, "settings.json");
 
     public static string NewTempFile(string extension)
@@ -23,19 +24,9 @@ public static class AppPaths
 
     public static void CleanupTemp()
     {
-        try
-        {
-            foreach (var entry in Directory.EnumerateFileSystemEntries(TempDir))
-            {
-                try
-                {
-                    if (Directory.Exists(entry)) Directory.Delete(entry, true);
-                    else File.Delete(entry);
-                }
-                catch { /* Datei in Benutzung */ }
-            }
-        }
-        catch { }
+        try { if (Directory.Exists(ProcessTemp)) Directory.Delete(ProcessTemp, true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static string Ensure(string dir)

@@ -269,7 +269,7 @@ public sealed partial class TimelineView : UserControl
         {
             content.Children.Add(new Image { Source = Ui.LoadImage(media.ThumbnailPath, 160), Height = h - 14, Stretch = Stretch.Uniform });
         }
-        string label = track.Kind == TrackKind.Text ? (clip.Text.Split('\n').FirstOrDefault() ?? "") : (media?.Name ?? clip.Name);
+        string label = track.Kind == TrackKind.Text ? (clip.Text.Split('\n').FirstOrDefault() ?? "") : (string.IsNullOrWhiteSpace(clip.Name) ? media?.Name ?? "" : clip.Name);
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
         stack.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), TextTrimming = TextTrimming.CharacterEllipsis });
         var info = new List<string>();

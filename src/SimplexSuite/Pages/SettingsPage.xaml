@@ -45,34 +45,12 @@
             </toolkit:SettingsCard>
             <toolkit:SettingsCard Header="CPU-Threads" Description="Mehr Threads = schneller, aber höhere Auslastung">
                 <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE950;" /></toolkit:SettingsCard.HeaderIcon>
-                <NumberBox x:Name="ThreadsBox" Minimum="1" Maximum="64" SpinButtonPlacementMode="Inline" MinWidth="160" ValueChanged="ThreadsBox_ValueChanged" />
+                <NumberBox x:Name="ThreadsBox" Minimum="1" Maximum="6" SpinButtonPlacementMode="Inline" MinWidth="160" ValueChanged="ThreadsBox_ValueChanged" />
             </toolkit:SettingsCard>
-            <toolkit:SettingsCard Header="Wörtliche Transkription" Description="Füllwörter wie „äh“ und „ähm“ mit erkennen (für den Füllwort-Schnitt)">
+            <toolkit:SettingsCard Header="Wörtliche Transkription" Description="Füllwörter wie „äh“ und „ähm“ mit erkennen (für ein ausführlicheres Transkript)">
                 <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE8D2;" /></toolkit:SettingsCard.HeaderIcon>
                 <ToggleSwitch x:Name="VerbatimSwitch" Toggled="VerbatimSwitch_Toggled" />
             </toolkit:SettingsCard>
-            <toolkit:SettingsCard Header="Füllwörter" Description="Kommagetrennte Liste für „Füllwörter finden“">
-                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE8C6;" /></toolkit:SettingsCard.HeaderIcon>
-                <TextBox x:Name="FillerBox" MinWidth="320" LostFocus="FillerBox_LostFocus" />
-            </toolkit:SettingsCard>
-
-            <TextBlock Text="Audio" Style="{StaticResource SectionHeaderStyle}" />
-            <toolkit:SettingsCard Header="Arbeits-Abtastrate" Description="Dateien werden beim Öffnen in diese Rate umgewandelt">
-                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE995;" /></toolkit:SettingsCard.HeaderIcon>
-                <ComboBox x:Name="RateBox" MinWidth="160" SelectionChanged="RateBox_SelectionChanged">
-                    <ComboBoxItem Content="44.100 Hz" Tag="44100" />
-                    <ComboBoxItem Content="48.000 Hz" Tag="48000" />
-                </ComboBox>
-            </toolkit:SettingsCard>
-            <toolkit:SettingsCard Header="Als Mono bearbeiten" Description="Halbiert den Speicherbedarf – ideal für Sprachaufnahmen und PCs mit 8 GB RAM">
-                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE7F5;" /></toolkit:SettingsCard.HeaderIcon>
-                <ToggleSwitch x:Name="MonoSwitch" Toggled="MonoSwitch_Toggled" />
-            </toolkit:SettingsCard>
-            <toolkit:SettingsCard Header="Speicher für „Rückgängig“" Description="Maximaler Arbeitsspeicher für Bearbeitungsschritte (MB)">
-                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE7A7;" /></toolkit:SettingsCard.HeaderIcon>
-                <NumberBox x:Name="UndoBox" Minimum="64" Maximum="16384" SmallChange="128" LargeChange="512" SpinButtonPlacementMode="Inline" MinWidth="160" ValueChanged="UndoBox_ValueChanged" />
-            </toolkit:SettingsCard>
-
             <TextBlock Text="Medien-Engine" Style="{StaticResource SectionHeaderStyle}" />
             <toolkit:SettingsCard x:Name="FfmpegCard" Header="FFmpeg" Description="Wird mit der App ausgeliefert. Optional eigenen Ordner mit ffmpeg.exe angeben.">
                 <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE90B;" /></toolkit:SettingsCard.HeaderIcon>
@@ -81,18 +59,18 @@
                     <Button Content="Durchsuchen" Click="BrowseFfmpeg_Click" />
                 </StackPanel>
             </toolkit:SettingsCard>
-            <toolkit:SettingsCard Header="Temporäre Dateien" Description="Vorschauen und Zwischenergebnisse löschen">
-                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE74D;" /></toolkit:SettingsCard.HeaderIcon>
-                <Button Content="Aufräumen" Click="Cleanup_Click" />
+            <TextBlock Text="Updates" Style="{StaticResource SectionHeaderStyle}" />
+            <toolkit:SettingsCard Header="Portable Version" Description="Neue Version von GitHub abrufen. Projekte und Profile bleiben erhalten.">
+                <Button x:Name="UpdateButton" Content="Nach Updates suchen" Click="Update_Click" />
             </toolkit:SettingsCard>
 
             <TextBlock Text="Info" Style="{StaticResource SectionHeaderStyle}" />
-            <toolkit:SettingsExpander Header="Simplex Suite" x:Name="AboutExpander">
+            <toolkit:SettingsExpander Header="Lass mal quatschen" x:Name="AboutExpander">
                 <toolkit:SettingsExpander.HeaderIcon><BitmapIcon UriSource="ms-appx:///Assets/AppIcon.png" ShowAsMonochrome="False" /></toolkit:SettingsExpander.HeaderIcon>
                 <toolkit:SettingsExpander.Items>
                     <toolkit:SettingsCard HorizontalContentAlignment="Left" ContentAlignment="Left">
                         <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
-                            Kostenlos und quelloffen. Verwendet: FFmpeg (GPL), whisper.cpp / Whisper.net (MIT), RNNoise (BSD), PDFsharp (MIT), NAudio (MIT), Windows App SDK und Windows Community Toolkit (MIT).
+                            Kostenlos und quelloffen. Verwendet: FFmpeg (GPL), whisper.cpp / Whisper.net (MIT), sherpa-onnx (Apache 2.0), NAudio (MIT), Windows App SDK und Windows Community Toolkit (MIT).
                         </TextBlock>
                     </toolkit:SettingsCard>
                     <toolkit:SettingsCard Header="Datenordner" x:Name="DataFolderCard" IsClickEnabled="True" Click="DataFolder_Click" />

@@ -3,7 +3,7 @@
     x:Class="SimplexSuite.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Simplex Suite">
+    Title="Lass mal quatschen">
 
     <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
@@ -15,7 +15,7 @@
         <Grid x:Name="AppTitleBar" Height="48" Padding="16,0,0,0">
             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                 <Image Source="ms-appx:///Assets/AppIcon.png" Width="18" Height="18" />
-                <TextBlock x:Name="TitleText" Text="Simplex Suite" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleText" Text="Lass mal quatschen" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
 
@@ -30,26 +30,11 @@
             OpenPaneLength="260"
             SelectionChanged="NavView_SelectionChanged">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="Start" Tag="home">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE80F;" />
-                    </NavigationViewItem.Icon>
+                <NavigationViewItem x:Name="StudioNav" Content="Aufnahme" Tag="studio">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE720;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItemHeader Content="Studio" />
-                <NavigationViewItem Content="Podcast" Tag="podcast">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE720;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Video" Tag="video">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE714;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="PDF" Tag="pdf">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8A5;" />
-                    </NavigationViewItem.Icon>
+                <NavigationViewItem x:Name="EditorNav" Content="Schnitt &amp; Export" Tag="editor">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8C6;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 

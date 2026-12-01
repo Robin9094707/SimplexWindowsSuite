@@ -39,7 +39,10 @@ public sealed class ExportSettings
     public double RangeStart { get; set; }
     public double RangeEnd { get; set; } = double.MaxValue;
 
-    public bool IsAudioOnly => Container is "mp3" or "wav" or "m4a";
+    public bool PodcastLoudness { get; set; }
+    public string? Title { get; set; }
+    public string? Artist { get; set; }
+    public bool IsAudioOnly => Container is "mp3" or "wav" or "m4a" or "flac";
 }
 
 /// <summary>Übersetzt ein Timeline-Projekt in einen FFmpeg-Filtergraphen.</summary>
@@ -90,7 +93,10 @@ public static class RenderGraphBuilder
                 }
 
                 var media = p.FindMedia(clip.MediaId);
-                if (media == null || !File.Exists(media.Path)) continue;
+                if (media == null) continue;
+                string path = clip.UseIsolation && media.IsolatedPath is { } isolated && File.Exists(isolated)
+                    ? isolated : media.Path;
+                if (!File.Exists(path)) continue;
                 bool visual = r.IncludeVideo && track.Kind == TrackKind.Video && !track.Hidden && media.Kind != MediaKind.Audio;
                 bool audible = r.IncludeAudio && !track.Muted && !clip.MuteAudio && media.HasAudio && media.Kind != MediaKind.Image;
                 if (!visual && !audible) continue;
@@ -98,11 +104,11 @@ public static class RenderGraphBuilder
                 double speed = media.Kind == MediaKind.Image ? 1 : Math.Clamp(clip.Speed, 0.1, 16);
                 if (media.Kind == MediaKind.Image)
                 {
-                    g.InputArgs.AddRange(new[] { "-loop", "1", "-framerate", F(p.Fps), "-t", F(dur + 0.1), "-i", media.Path });
+                    g.InputArgs.AddRange(new[] { "-loop", "1", "-framerate", F(p.Fps), "-t", F(dur + 0.1), "-i", path });
                 }
                 else
                 {
-                    g.InputArgs.AddRange(new[] { "-ss", F(clip.In + o * speed), "-t", F(dur * speed + 0.05), "-i", media.Path });
+                    g.InputArgs.AddRange(new[] { "-ss", F(clip.In + o * speed), "-t", F(dur * speed + 0.05), "-i", path });
                 }
                 int k = input++;
 
@@ -118,7 +124,14 @@ public static class RenderGraphBuilder
                 if (audible)
                 {
                     string al = "a" + k;
-                    fc.Add($"[{k}:a]{AudioChain(clip, track, speed, o, dur, sStart)}[{al}]");
+                    string processed = sStart > 0.00001 ? $"ac{k}" : al;
+                    fc.Add($"[{k}:a]{AudioChain(clip, track, speed, o, dur)}[{processed}]");
+                    if (sStart > 0.00001)
+                    {
+                        // Silence is generated on demand. A long offset does not allocate an equally long delay buffer.
+                        fc.Add($"anullsrc=r=48000:cl=stereo,atrim=0:{F(sStart)},asetpts=PTS-STARTPTS[ap{k}]");
+                        fc.Add($"[ap{k}][{processed}]concat=n=2:v=0:a=1[{al}]");
+                    }
                     audioLabels.Add(al);
                 }
             }
@@ -190,7 +203,7 @@ public static class RenderGraphBuilder
         return string.Join(",", f);
     }
 
-    private static string AudioChain(Clip c, Track t, double speed, double o, double dur, double sStart)
+    private static string AudioChain(Clip c, Track t, double speed, double o, double dur)
     {
         var f = new List<string> { "asetpts=PTS-STARTPTS" };
         if (Math.Abs(speed - 1) > 1e-4)
@@ -202,17 +215,36 @@ public static class RenderGraphBuilder
         }
         f.Add("aformat=sample_rates=48000:channel_layouts=stereo");
         f.Add($"atrim=0:{F(dur)}");
-        if (c.Denoise) f.Add("afftdn=nr=18:nf=-40:tn=1");
+        if (c.Denoise || c.VoiceClarity) f.Add(c.Denoise ? "afftdn=nr=18:nf=-40:tn=1" : "afftdn=nr=8:nf=-42:tn=1");
+        if (c.VoiceClarity)
+        {
+            f.Add("highpass=f=75");
+            f.Add("equalizer=f=320:t=o:w=1:g=-2");
+            f.Add("equalizer=f=3200:t=o:w=1:g=2.5");
+            f.Add("acompressor=threshold=0.16:ratio=2.5:attack=10:release=100:makeup=1.25");
+        }
         double vol = Math.Max(0, c.Volume * t.Volume);
         if (Math.Abs(vol - 1) > 1e-4) f.Add($"volume={F(vol)}");
-        if (c.AudioFadeIn > o + 0.001) f.Add($"afade=t=in:st=0:d={F(c.AudioFadeIn - o)}");
+        if (c.AudioFadeIn > o + 0.0001)
+        {
+            long length = Math.Max(1, (long)Math.Round(c.AudioFadeIn * 48000));
+            long offset = (long)Math.Round(o * 48000);
+            // Shift the fade's time base instead of restarting it when previewing from the middle.
+            f.Add($"asetpts=PTS+{offset}/48000/TB");
+            f.Add($"afade=t=in:ns={length}:curve=qsin");
+            f.Add("asetpts=PTS-STARTPTS");
+        }
         if (c.AudioFadeOut > 0.001)
         {
             double st = c.Duration - c.AudioFadeOut - o;
-            if (st < dur) f.Add($"afade=t=out:st={F(Math.Max(0, st))}:d={F(c.AudioFadeOut)}");
+            if (st < dur)
+            {
+                double offset = Math.Max(0, -st);
+                if (offset > 0) f.Add($"asetpts=PTS+{F(offset)}/TB");
+                f.Add($"afade=t=out:st={F(Math.Max(0, st))}:d={F(c.AudioFadeOut)}:curve=qsin");
+                if (offset > 0) f.Add("asetpts=PTS-STARTPTS");
+            }
         }
-        long ms = (long)Math.Round(sStart * 1000);
-        if (ms > 0) f.Add($"adelay={ms}:all=1");
         return string.Join(",", f);
     }
 
@@ -274,7 +306,7 @@ public static class RenderGraphBuilder
 
     public static List<string> ExportArgs(RenderGraph g, ExportSettings e, string output)
     {
-        var a = new List<string> { "-y" };
+        var a = new List<string> { "-y", "-filter_complex_threads", "2" };
         a.AddRange(g.InputArgs);
         string fcx = g.FilterComplex;
         string? vLabel = g.VideoLabel;
@@ -283,15 +315,24 @@ public static class RenderGraphBuilder
             fcx += $";[{vLabel}]fps={F(Math.Min(g.Fps, 20))},split[g1][g2];[g1]palettegen=stats_mode=diff[pal];[g2][pal]paletteuse=dither=sierra2_4a[gif]";
             vLabel = "gif";
         }
+        var audioLabel = g.AudioLabel;
+        if (e.Container != "gif" && audioLabel != null)
+        {
+            fcx += e.PodcastLoudness
+                ? $";[{audioLabel}]loudnorm=I=-16:LRA=11:TP=-1.5,aresample=48000[master]"
+                : $";[{audioLabel}]alimiter=limit=0.97:level=false:latency=true[master]";
+            audioLabel = "master";
+        }
         a.Add("-filter_complex");
         a.Add(fcx);
         if (!e.IsAudioOnly && vLabel != null) { a.Add("-map"); a.Add($"[{vLabel}]"); }
-        if (e.Container != "gif" && g.AudioLabel != null) { a.Add("-map"); a.Add($"[{g.AudioLabel}]"); }
+        if (e.Container != "gif" && audioLabel != null) { a.Add("-map"); a.Add($"[{audioLabel}]"); }
 
         switch (e.Container)
         {
             case "mp3": a.AddRange(new[] { "-c:a", "libmp3lame", "-b:a", e.AudioBitrateKbps + "k" }); break;
-            case "wav": a.AddRange(new[] { "-c:a", "pcm_s16le" }); break;
+            case "wav": a.AddRange(new[] { "-c:a", "pcm_s24le", "-rf64", "auto" }); break;
+            case "flac": a.AddRange(new[] { "-c:a", "flac", "-sample_fmt", "s32" }); break;
             case "m4a": a.AddRange(new[] { "-c:a", "aac", "-b:a", e.AudioBitrateKbps + "k" }); break;
             case "gif": a.AddRange(new[] { "-loop", "0" }); break;
             default:
@@ -302,6 +343,8 @@ public static class RenderGraphBuilder
                 if (e.Container is "mp4" or "mov") a.AddRange(new[] { "-movflags", "+faststart" });
                 break;
         }
+        if (!string.IsNullOrWhiteSpace(e.Title)) a.AddRange(new[] { "-metadata", $"title={e.Title}" });
+        if (!string.IsNullOrWhiteSpace(e.Artist)) a.AddRange(new[] { "-metadata", $"artist={e.Artist}" });
         a.AddRange(new[] { "-t", F(g.Duration), output });
         return a;
     }
@@ -344,7 +387,7 @@ public static class RenderGraphBuilder
 
     public static List<string> FrameArgs(RenderGraph g, string outputJpg)
     {
-        var a = new List<string> { "-hide_banner", "-v", "error", "-y" };
+        var a = new List<string> { "-hide_banner", "-v", "error", "-y", "-filter_complex_threads", "2" };
         a.AddRange(g.InputArgs);
         a.AddRange(new[] { "-filter_complex", g.FilterComplex, "-map", $"[{g.VideoLabel}]", "-frames:v", "1", "-q:v", "3", outputJpg });
         return a;
@@ -352,7 +395,7 @@ public static class RenderGraphBuilder
 
     public static List<string> AudioArgs(RenderGraph g, string outputWav, int sampleRate, int channels)
     {
-        var a = new List<string> { "-y" };
+        var a = new List<string> { "-y", "-filter_complex_threads", "2" };
         a.AddRange(g.InputArgs);
         a.AddRange(new[] { "-filter_complex", g.FilterComplex, "-map", $"[{g.AudioLabel}]",
             "-ac", channels.ToString(), "-ar", sampleRate.ToString(), "-c:a", "pcm_s16le", "-t", F(g.Duration), outputWav });
@@ -361,7 +404,7 @@ public static class RenderGraphBuilder
 
     public static List<string> PreviewArgs(RenderGraph g, string outputMp4)
     {
-        var a = new List<string> { "-y" };
+        var a = new List<string> { "-y", "-filter_complex_threads", "2" };
         a.AddRange(g.InputArgs);
         a.AddRange(new[] { "-filter_complex", g.FilterComplex, "-map", $"[{g.VideoLabel}]", "-map", $"[{g.AudioLabel}]",
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "28", "-pix_fmt", "yuv420p",
@@ -388,22 +431,49 @@ public static class RenderGraphBuilder
             RangeStart = e.RangeStart, RangeEnd = e.RangeEnd, ScaleFactor = e.ScaleFactor,
             IncludeVideo = !e.IsAudioOnly, IncludeAudio = e.Container != "gif",
         });
+        string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!,
+            $".podcast-{Guid.NewGuid():N}{Path.GetExtension(output)}");
         try
         {
-            await Ffmpeg.RunWithProgressAsync(ExportArgs(g, e, output), g.Duration, progress, ct, g.WorkDir).ConfigureAwait(false);
+            await RunRenderAsync(ExportArgs(g, e, temporary), g, progress, ct).ConfigureAwait(false);
+            File.Move(temporary, output, true);
         }
         finally
         {
-            try { Directory.Delete(g.WorkDir, true); } catch { }
+            try { File.Delete(temporary); } catch (IOException) { }
+            try { Directory.Delete(g.WorkDir, true); } catch (IOException) { }
         }
     }
 
     public static async Task<string> RenderPreviewAsync(VideoProject p, double from, double length, double scale, IProgress<double>? progress, CancellationToken ct)
     {
-        var g = Build(p, new RenderRequest { RangeStart = from, RangeEnd = from + length, ScaleFactor = scale });
-        var output = Path.Combine(g.WorkDir, "preview.mp4");
-        await Ffmpeg.RunWithProgressAsync(PreviewArgs(g, output), g.Duration, progress, ct, g.WorkDir).ConfigureAwait(false);
-        return output;
+        bool video = p.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0);
+        var g = Build(p, new RenderRequest { RangeStart = from, RangeEnd = from + length, ScaleFactor = scale, IncludeVideo = video });
+        var output = Path.Combine(g.WorkDir, video ? "preview.mp4" : "preview.wav");
+        try
+        {
+            var args = video ? PreviewArgs(g, output) : AudioArgs(g, output, 48000, 2);
+            await RunRenderAsync(args, g, progress, ct).ConfigureAwait(false);
+            return output;
+        }
+        catch
+        {
+            try { Directory.Delete(g.WorkDir, true); } catch (IOException) { }
+            throw;
+        }
+    }
+
+    private static Task RunRenderAsync(List<string> args, RenderGraph graph, IProgress<double>? progress, CancellationToken ct)
+    {
+        int index = args.IndexOf("-filter_complex");
+        if (index >= 0)
+        {
+            var script = Path.Combine(graph.WorkDir, "graph.txt");
+            File.WriteAllText(script, args[index + 1], new UTF8Encoding(false));
+            args[index] = "-filter_complex_script";
+            args[index + 1] = script;
+        }
+        return Ffmpeg.RunWithProgressAsync(args, graph.Duration, progress, ct, graph.WorkDir);
     }
 
     public static async Task<string> RenderAudioAsync(VideoProject p, int sampleRate, int channels, IProgress<double>? progress, CancellationToken ct)

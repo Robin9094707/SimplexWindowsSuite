@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.Json;
 using System.Diagnostics;
 using CommunityToolkit.WinUI.Controls;
 using Microsoft.UI.Xaml;
@@ -19,14 +21,10 @@ public sealed partial class SettingsPage : Page
         var s = AppSettings.Current;
         Select(ThemeBox, s.Theme);
         Select(BackdropBox, s.Backdrop);
-        Select(RateBox, s.WorkingSampleRate.ToString());
         foreach (var (code, name) in WhisperModels.Languages) LanguageBox.Items.Add(new ComboBoxItem { Content = name, Tag = code });
         Select(LanguageBox, s.WhisperLanguage);
-        ThreadsBox.Value = s.WhisperThreads;
+        ThreadsBox.Value = Math.Clamp(s.WhisperThreads, 1, 6);
         VerbatimSwitch.IsOn = s.WhisperVerbatim;
-        FillerBox.Text = s.FillerWords;
-        MonoSwitch.IsOn = s.ForceMono;
-        UndoBox.Value = s.MaxUndoMegabytes;
         FfmpegBox.Text = s.FfmpegPath ?? "";
         AboutExpander.Description = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
         DataFolderCard.Description = AppPaths.DataRoot;
@@ -157,33 +155,6 @@ public sealed partial class SettingsPage : Page
         AppSettings.Current.Save();
     }
 
-    private void FillerBox_LostFocus(object sender, RoutedEventArgs e)
-    {
-        AppSettings.Current.FillerWords = FillerBox.Text;
-        AppSettings.Current.Save();
-    }
-
-    private void RateBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading) return;
-        AppSettings.Current.WorkingSampleRate = int.Parse(TagOf(RateBox) ?? "48000");
-        AppSettings.Current.Save();
-    }
-
-    private void MonoSwitch_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_loading) return;
-        AppSettings.Current.ForceMono = MonoSwitch.IsOn;
-        AppSettings.Current.Save();
-    }
-
-    private void UndoBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
-    {
-        if (_loading || double.IsNaN(args.NewValue)) return;
-        AppSettings.Current.MaxUndoMegabytes = (int)args.NewValue;
-        AppSettings.Current.Save();
-    }
-
     private void FfmpegBox_LostFocus(object sender, RoutedEventArgs e)
     {
         AppSettings.Current.FfmpegPath = string.IsNullOrWhiteSpace(FfmpegBox.Text) ? null : FfmpegBox.Text.Trim();
@@ -199,10 +170,50 @@ public sealed partial class SettingsPage : Page
         FfmpegBox_LostFocus(sender, e);
     }
 
-    private void Cleanup_Click(object sender, RoutedEventArgs e)
+    private async void Update_Click(object sender, RoutedEventArgs e)
     {
-        AppPaths.CleanupTemp();
-        Ui.Success("Aufgeräumt", "Temporäre Dateien wurden gelöscht.");
+        const string repository = "Robin9094707/SimplexWindowsSuite";
+        const string assetPrefix = "LassMalQuatschen-Portable-";
+        UpdateButton.IsEnabled = false;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("LassMalQuatschen");
+            using var response = await http.GetAsync($"https://api.github.com/repos/{repository}/releases/latest");
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                await Ui.InfoAsync("Updates", "Es ist noch kein öffentliches Podcast-Release verfügbar.");
+                return;
+            }
+            response.EnsureSuccessStatusCode();
+            using var release = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var root = release.RootElement;
+            var asset = root.GetProperty("assets").EnumerateArray().FirstOrDefault(a =>
+            {
+                var name = a.GetProperty("name").GetString() ?? "";
+                return name.StartsWith(assetPrefix, StringComparison.Ordinal) && name.EndsWith("-x64.exe", StringComparison.Ordinal);
+            });
+            if (asset.ValueKind == JsonValueKind.Undefined ||
+                !Version.TryParse(root.GetProperty("tag_name").GetString()?.TrimStart('v'), out var latest))
+            {
+                await Ui.InfoAsync("Updates", "Für das Podcast-Studio ist noch kein portables Release verfügbar.");
+                return;
+            }
+            var current = typeof(App).Assembly.GetName().Version ?? new Version(2, 0, 0);
+            if (latest <= new Version(current.Major, current.Minor, Math.Max(0, current.Build)))
+            {
+                await Ui.InfoAsync("Updates", "Dein Podcast-Studio ist aktuell.");
+                return;
+            }
+            var url = asset.GetProperty("browser_download_url").GetString() ?? "";
+            if (!url.StartsWith($"https://github.com/{repository}/releases/download/", StringComparison.Ordinal))
+                throw new InvalidDataException("Der Download-Link stammt aus einem anderen Repository.");
+            if (await Ui.ConfirmAsync($"Version {latest} verfügbar",
+                "Lade die neue Portable-EXE herunter. Schließe danach die aktuelle Version und öffne die neue Datei.", "Portable laden"))
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex) { Ui.Error("Nach Updates suchen", ex); }
+        finally { UpdateButton.IsEnabled = true; }
     }
 
     private void DataFolder_Click(object sender, RoutedEventArgs e)

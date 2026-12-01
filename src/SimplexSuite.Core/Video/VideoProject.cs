@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SimplexSuite.Core.Media;
+using SimplexSuite.Core.Audio;
 
 namespace SimplexSuite.Core.Video;
 
@@ -18,6 +19,10 @@ public sealed class MediaItem
     public double Fps { get; set; }
     public bool HasAudio { get; set; }
     public bool HasVideo { get; set; }
+    public string? Speaker { get; set; }
+    public Guid? SessionId { get; set; }
+    public string? IsolatedPath { get; set; }
+    public Transcript? PodcastTranscript { get; set; }
     [JsonIgnore] public string? ThumbnailPath { get; set; }
     [JsonIgnore] public float[]? Peaks { get; set; }   // 50 pro Sekunde
 }
@@ -31,6 +36,7 @@ public sealed class Track
     public bool Hidden { get; set; }
     public bool Locked { get; set; }
     public double Volume { get; set; } = 1;
+    public string? PodcastKey { get; set; }
     public List<Clip> Clips { get; set; } = new();
 }
 
@@ -88,6 +94,9 @@ public sealed class Clip
     public double AudioFadeOut { get; set; }
     public bool MuteAudio { get; set; }
     public bool Denoise { get; set; }
+    public bool VoiceClarity { get; set; }
+    public string? SpeakerOverride { get; set; }
+    public bool UseIsolation { get; set; } = true;
 
     // Text
     public string Text { get; set; } = "";

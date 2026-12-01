@@ -13,6 +13,9 @@ public sealed partial class VideoPage
 {
     private static readonly (string Label, string Container, string Codec, string Ext)[] Formats =
     {
+        ("Spotify · MP3 / 320 kbit/s", "mp3", "spotify", ".mp3"),
+        ("WAV · 24 Bit / 48 kHz", "wav", "", ".wav"),
+        ("FLAC · 24 Bit / 48 kHz", "flac", "", ".flac"),
         ("MP4 · H.264 (überall abspielbar)", "mp4", "h264", ".mp4"),
         ("MP4 · H.265 / HEVC (kleiner)", "mp4", "hevc", ".mp4"),
         ("MP4 · AV1 (modern, sehr effizient)", "mp4", "av1", ".mp4"),
@@ -21,7 +24,6 @@ public sealed partial class VideoPage
         ("MKV · H.264", "mkv", "h264", ".mkv"),
         ("GIF (animiert)", "gif", "gif", ".gif"),
         ("Nur Audio · MP3", "mp3", "", ".mp3"),
-        ("Nur Audio · WAV", "wav", "", ".wav"),
         ("Nur Audio · M4A", "m4a", "", ".m4a"),
     };
 
@@ -31,7 +33,6 @@ public sealed partial class VideoPage
         if (_project.Duration <= 0) { await Ui.InfoAsync("Nichts zu exportieren", "Die Timeline ist leer."); return; }
         var formatBox = new ComboBox { Header = "Format", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var f in Formats) formatBox.Items.Add(f.Label);
-        formatBox.SelectedIndex = 0;
         var encoderBox = new ComboBox { Header = "Encoder", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var en in new[] { "Prozessor (beste Qualität)", "NVIDIA (NVENC)", "Intel (Quick Sync)", "AMD (AMF)" }) encoderBox.Items.Add(en);
         encoderBox.SelectedIndex = 0;
@@ -71,18 +72,23 @@ public sealed partial class VideoPage
         Place(hint, 4, 0, 2);
         formatBox.SelectionChanged += (_, _) =>
         {
+            if (formatBox.SelectedIndex < 0) return;
             var f = Formats[formatBox.SelectedIndex];
             bool video = f.Codec is "h264" or "hevc" or "av1" or "vp9";
             encoderBox.IsEnabled = f.Codec is "h264" or "hevc" or "av1";
             quality.IsEnabled = video;
             presetBox.IsEnabled = f.Codec is "h264" or "hevc";
-            resBox.IsEnabled = f.Codec != "";
-            audioBox.IsEnabled = f.Container is not ("gif" or "wav") && f.Codec != "prores";
+            resBox.IsEnabled = !new ExportSettings { Container = f.Container }.IsAudioOnly;
+            audioBox.IsEnabled = f.Container is not ("gif" or "wav" or "flac") && f.Codec is not ("prores" or "spotify");
+            if (f.Codec == "spotify") audioBox.SelectedIndex = 5;
             if (f.Codec == "vp9" || f.Codec == "av1") quality.Value = 30;
         };
+        formatBox.SelectedIndex = _project.Tracks.Any(t => t.Kind == TrackKind.Video && t.Clips.Count > 0) ? 3 : 0;
+        var normalization = new CheckBox { Content = "Podcast-Lautheit (Ziel: −16 LUFS Stereo)" };
+        Place(normalization, 5, 0, 2);
         var dialog = new ContentDialog
         {
-            Title = "Video exportieren",
+            Title = "Podcast exportieren",
             Content = grid,
             PrimaryButtonText = "Exportieren …",
             CloseButtonText = "Abbrechen",
@@ -90,7 +96,7 @@ public sealed partial class VideoPage
         };
         if (await Ui.ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
         var fmt = Formats[formatBox.SelectedIndex];
-        var name = _projectPath != null ? Path.GetFileNameWithoutExtension(_projectPath) : "Video";
+        var name = FileSafeName(_podcast?.Name ?? "Podcast");
         var path = await Ui.PickSaveFileAsync(name, (fmt.Label, fmt.Ext));
         if (path == null) return;
         var settings = new ExportSettings
@@ -100,7 +106,10 @@ public sealed partial class VideoPage
             Encoder = new[] { "cpu", "nvenc", "qsv", "amf" }[encoderBox.SelectedIndex],
             Quality = (int)quality.Value,
             Preset = presets[presetBox.SelectedIndex],
-            AudioBitrateKbps = bitrates[audioBox.SelectedIndex],
+            AudioBitrateKbps = fmt.Codec == "spotify" ? 320 : bitrates[audioBox.SelectedIndex],
+            PodcastLoudness = fmt.Codec == "spotify" || normalization.IsChecked == true,
+            Title = _podcast?.Name,
+            Artist = _podcast?.Host,
             ScaleFactor = scales[Math.Max(0, resBox.SelectedIndex)],
         };
         var snapshot = _project.DeepClone();

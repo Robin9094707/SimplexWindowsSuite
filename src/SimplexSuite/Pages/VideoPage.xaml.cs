@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SimplexSuite.Core.Common;
 using SimplexSuite.Core.Media;
+using SimplexSuite.Core.Podcast;
 using SimplexSuite.Core.Video;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Media.Core;
@@ -22,7 +23,15 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     };
 
     private VideoProject _project = VideoProject.CreateDefault();
-    private string? _projectPath;
+    private PodcastProject? _podcast;
+    private PodcastProjects? _store;
+    private DateTimeOffset _loadedModified;
+    private readonly SemaphoreSlim _peakLimit = new(1, 1);
+    private CancellationTokenSource? _mediaLoad;
+    private bool _disposed;
+    private string? _previewFile;
+    private MediaSource? _previewSource;
+    public bool Busy => _busyCts != null;
     private bool _dirty;
     private readonly Stack<string> _undo = new();
     private readonly Stack<string> _redo = new();
@@ -59,12 +68,25 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         UpdateUndoUi();
     }
 
-    public bool HasUnsavedChanges => _dirty && _project.Tracks.Any(t => t.Clips.Count > 0);
+    public bool HasUnsavedChanges => _dirty;
     public void DiscardChanges() => _dirty = false;
 
     public void Dispose()
     {
+        _disposed = true;
+        Suspend();
+        _mediaLoad?.Cancel();
+        _busyCts?.Cancel();
         _mediaPlayer?.Dispose();
+    }
+
+    internal bool Suspend()
+    {
+        if (Busy) { App.MainWindow?.ShowMessage("Vorgang läuft", "Der Schnitt ist nach dem aktuellen Vorgang wieder verfügbar.", InfoBarSeverity.Informational); return false; }
+        StopPlayback();
+        _frameDebounce.Stop();
+        _frameCts?.Cancel();
+        return !_dirty || FlushManagedProject();
     }
 
     // ================================================================== Undo
@@ -81,6 +103,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     {
         var sel = Timeline.SelectedClip?.Id;
         _project = VideoProject.FromJson(json);
+        if (_podcast != null) _podcast.Timeline = _project;
         AttachCache();
         Timeline.Project = _project;
         if (sel.HasValue && _project.FindClip(sel.Value) != null) Timeline.Select(sel);
@@ -118,7 +141,8 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     private void MarkDirty()
     {
         _dirty = true;
-        ProjectNameText.Text = (_projectPath != null ? Path.GetFileNameWithoutExtension(_projectPath) : "Neues Projekt") + " •";
+        StopPlayback();
+        FlushManagedProject();
         UpdateTime();
         StatusText.Text = $"{_project.Width}×{_project.Height} · {_project.Fps:0.##} fps · {_project.Tracks.Sum(t => t.Clips.Count)} Clips · Länge {TimeFormat.Format(_project.Duration)}";
     }
@@ -134,6 +158,9 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     private async Task RunBusyAsync(string text, Func<IProgress<double>, CancellationToken, Task> work)
     {
         if (_busyCts != null) { Ui.Success("Bitte warten", "Es läuft bereits ein Vorgang."); return; }
+        StopPlayback();
+        EditingControls.IsHitTestVisible = Timeline.IsHitTestVisible = false;
+        EditorCommands.IsEnabled = false;
         _busyCts = new CancellationTokenSource();
         BusyText.Text = text;
         BusyBar.IsIndeterminate = true;
@@ -146,6 +173,8 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
             _busyCts.Dispose();
             _busyCts = null;
             BusyPanel.Visibility = Visibility.Collapsed;
+            EditingControls.IsHitTestVisible = Timeline.IsHitTestVisible = true;
+            EditorCommands.IsEnabled = true;
         }
     }
 
@@ -161,68 +190,84 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
 
     public async void ImportFiles(IEnumerable<string> paths)
     {
+        if (_podcast == null || _store == null || Busy) return;
         var list = paths.ToList();
-        bool timelineWasEmpty = !_project.Tracks.Any(t => t.Clips.Count > 0);
+        bool timelineWasEmpty = _project.Duration <= 0;
         var added = new List<MediaItem>();
-        await RunBusyAsync("Importiere Medien", async (p, ct) =>
+        PushUndo();
+        await RunBusyAsync("Importiere Medien", async (progress, ct) =>
         {
-            int i = 0;
             foreach (var path in list)
             {
                 ct.ThrowIfCancellationRequested();
+                var info = await MediaProbe.ProbeAsync(path, ct);
+                if (info.Duration <= 0) throw new InvalidDataException("Die Datei hat keine lesbare Dauer.");
+                var copy = _store.NewMedia(_podcast.Id, Path.GetExtension(path));
                 try
                 {
-                    var info = await MediaProbe.ProbeAsync(path, ct);
-                    var item = new MediaItem
-                    {
-                        Path = path, Name = Path.GetFileName(path), Kind = info.Kind, Duration = info.Duration,
-                        Width = info.Width, Height = info.Height, Fps = info.Fps, HasAudio = info.HasAudio, HasVideo = info.HasVideo,
-                    };
-                    if (item.Kind != MediaKind.Audio)
-                        item.ThumbnailPath = await MediaProbe.ThumbnailAsync(path, Math.Min(1, item.Duration / 3), 320, ct);
-                    _mediaCache[item.Id] = (item.ThumbnailPath, null);
-                    _project.Media.Add(item);
-                    added.Add(item);
-                    AppSettings.Current.AddRecent(path);
-                    RebuildMediaList();
-                    if (item.HasAudio) _ = LoadPeaksAsync(item);
+                    await using var source = File.OpenRead(path);
+                    await using var target = File.Create(copy);
+                    await source.CopyToAsync(target, ct);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch { File.Delete(copy); throw; }
+                var item = new MediaItem
                 {
-                    App.MainWindow?.ShowError("Import fehlgeschlagen", Path.GetFileName(path) + ": " + ex.Message);
-                }
-                p.Report(++i / (double)list.Count);
+                    Path = copy, Name = Path.GetFileName(path), Kind = info.Kind, Duration = info.Duration,
+                    Width = info.Width, Height = info.Height, Fps = info.Fps, HasAudio = info.HasAudio, HasVideo = info.HasVideo,
+                };
+                _project.Media.Add(item);
+                added.Add(item);
+                progress.Report(added.Count / (double)list.Count);
             }
         });
-        if (timelineWasEmpty && added.Count > 0)
+        if (added.Count == 0) return;
+        if (timelineWasEmpty)
         {
-            // Erstes Video bestimmt das Projektformat
             var first = added.FirstOrDefault(m => m.Kind == MediaKind.Video);
             if (first != null && first.Width > 0)
             {
-                _project.Width = first.Width % 2 == 0 ? first.Width : first.Width + 1;
-                _project.Height = first.Height % 2 == 0 ? first.Height : first.Height + 1;
+                _project.Width = first.Width + first.Width % 2;
+                _project.Height = first.Height + first.Height % 2;
                 if (first.Fps is > 1 and < 121) _project.Fps = Math.Round(first.Fps, 3);
             }
-            PushUndo();
             double t = 0;
             foreach (var m in added) { AddMediaToTimeline(m.Id, t, null, pushUndo: false); t += m.Duration; }
             Timeline.ZoomToFit();
         }
         MarkDirty();
+        RebuildMediaList();
+        _ = LoadPreviewsAsync(_project, added);
     }
 
-    private async Task LoadPeaksAsync(MediaItem item)
+    private async Task LoadPreviewsAsync(VideoProject project, IReadOnlyList<MediaItem> media)
     {
+        _mediaLoad ??= new CancellationTokenSource();
+        var ct = _mediaLoad.Token;
         try
         {
-            var peaks = await MediaProbe.PeaksAsync(item.Path, 50);
-            item.Peaks = peaks;
-            _mediaCache[item.Id] = (item.ThumbnailPath, peaks);
-            foreach (var m in _project.Media.Where(m => m.Id == item.Id)) m.Peaks = peaks;
-            Timeline.Rebuild();
+            await _peakLimit.WaitAsync(ct);
+            try
+            {
+                foreach (var item in media)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!File.Exists(item.Path) || _mediaCache.ContainsKey(item.Id)) continue;
+                    try
+                    {
+                        if (item.Kind != MediaKind.Audio)
+                            item.ThumbnailPath = await MediaProbe.ThumbnailAsync(item.Path, Math.Min(1, item.Duration / 3), 320, ct);
+                        if (item.HasAudio) item.Peaks = await PodcastMedia.PeaksAsync(item.Path, ct);
+                        if (_disposed || !ReferenceEquals(_project, project) || ct.IsCancellationRequested) return;
+                        _mediaCache[item.Id] = (item.ThumbnailPath, item.Peaks);
+                        RebuildMediaList();
+                        Timeline.Rebuild();
+                    }
+                    catch (FfmpegException) { }
+                }
+            }
+            finally { _peakLimit.Release(); }
         }
-        catch { }
+        catch (OperationCanceledException) { }
     }
 
     private void RebuildMediaList()
@@ -449,14 +494,15 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
 
     private async Task RenderFrameAsync()
     {
-        if (_playing) return;
+        if (_playing || _disposed || !IsLoaded) return;
         _frameCts?.Cancel();
         var cts = _frameCts = new CancellationTokenSource();
-        if (_project.Duration <= 0)
+        if (_project.Duration <= 0 || !_project.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0))
         {
             PreviewImage.Source = null;
             PreviewHint.Visibility = Visibility.Visible;
-            PreviewHint.Text = "Importiere Medien, um zu beginnen";
+            PreviewHint.Text = _project.Duration <= 0 ? "Die Timeline ist leer." : "Audio-Vorschau · Leertaste drücken";
+            PreviewRing.IsActive = false;
             return;
         }
         PreviewHint.Visibility = Visibility.Collapsed;
@@ -515,26 +561,35 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         PlayIcon.Glyph = "";
         PreviewRing.IsActive = true;
         PreviewHint.Visibility = Visibility.Collapsed;
+        _playCts?.Dispose();
         _playCts = new CancellationTokenSource();
+        var token = _playCts.Token;
         try
         {
             var snapshot = _project.DeepClone();
             var scale = Math.Min(PreviewScale, 540.0 / Math.Max(1, _project.Height));
-            var token = _playCts.Token;
             var file = await Task.Run(() => RenderGraphBuilder.RenderPreviewAsync(snapshot, from, length, scale, null, token), token);
-            if (!_playing || token.IsCancellationRequested) return;
+            if (!_playing || token.IsCancellationRequested) { DeletePreview(file); return; }
+            _previewFile = file;
             _mediaPlayer ??= new MediaPlayer();
-            _mediaPlayer.Source = MediaSource.CreateFromUri(new Uri(file));
+            _previewSource = MediaSource.CreateFromUri(new Uri(file));
+            _mediaPlayer.Source = _previewSource;
+            bool audioOnly = Path.GetExtension(file) == ".wav";
             PreviewPlayer.SetMediaPlayer(_mediaPlayer);
-            PreviewPlayer.Visibility = Visibility.Visible;
+            PreviewPlayer.Visibility = audioOnly ? Visibility.Collapsed : Visibility.Visible;
+            if (audioOnly)
+            {
+                PreviewHint.Visibility = Visibility.Visible;
+                PreviewHint.Text = "Audio-Vorschau läuft";
+            }
             _playStart = from;
             _playLength = length;
             _mediaPlayer.Play();
             _playTimer.Start();
         }
-        catch (OperationCanceledException) { StopPlayback(); }
-        catch (Exception ex) { StopPlayback(); Ui.Error("Wiedergabe", ex); }
-        finally { PreviewRing.IsActive = false; }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!token.IsCancellationRequested) { StopPlayback(); Ui.Error("Wiedergabe", ex); } }
+        finally { if (!token.IsCancellationRequested) PreviewRing.IsActive = false; }
     }
 
     private void PlayTimer_Tick(object? sender, object e)
@@ -563,86 +618,86 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     {
         _playCts?.Cancel();
         _playTimer.Stop();
-        if (_mediaPlayer != null) { try { _mediaPlayer.Pause(); } catch { } }
+        if (_mediaPlayer != null)
+        {
+            try { _mediaPlayer.Pause(); _mediaPlayer.Source = null; } catch { }
+        }
+        _previewSource?.Dispose();
+        _previewSource = null;
+        DeletePreview(_previewFile);
+        _previewFile = null;
+        PreviewRing.IsActive = false;
         _playing = false;
         PlayIcon.Glyph = "";
         PreviewPlayer.Visibility = Visibility.Collapsed;
     }
 
+    private static void DeletePreview(string? file)
+    {
+        if (file != null) { try { Directory.Delete(Path.GetDirectoryName(file)!, true); } catch (IOException) { } }
+    }
+
     // ================================================================== Projekt
 
-    private async void New_Click(object sender, RoutedEventArgs e)
+    internal void OpenManaged(PodcastProject project, PodcastProjects store)
     {
-        if (HasUnsavedChanges && !await Ui.ConfirmAsync("Neues Projekt", "Ungespeicherte Änderungen verwerfen?", "Verwerfen")) return;
+        if (ReferenceEquals(_project, project.Timeline) && _loadedModified == project.Modified) return;
         StopPlayback();
-        _project = VideoProject.CreateDefault();
-        _projectPath = null;
-        _undo.Clear(); _redo.Clear();
+        _frameCts?.Cancel();
+        _mediaLoad?.Cancel();
+        _mediaLoad?.Dispose();
+        _mediaLoad = new CancellationTokenSource();
+        _podcast = project;
+        _store = store;
+        _project = project.Timeline;
+        _loadedModified = project.Modified;
+        _undo.Clear();
+        _redo.Clear();
+        _mediaCache.Clear();
+        _dirty = false;
         Timeline.Project = _project;
         Timeline.Playhead = 0;
+        ProjectNameText.Text = project.Name;
+        Timeline.ZoomToFit();
         RebuildMediaList();
         BuildInspector();
-        _dirty = false;
-        ProjectNameText.Text = "Neues Projekt";
+        UpdateTime();
         UpdateUndoUi();
         RequestFrame();
+        _ = LoadPreviewsAsync(_project, _project.Media.ToArray());
     }
 
-    private async void OpenProject_Click(object sender, RoutedEventArgs e)
+    private void SaveProject_Click(object sender, RoutedEventArgs e)
     {
-        var file = await Ui.PickOpenFileAsync(".ssvproj");
-        if (file != null) OpenProject(file);
+        if (FlushManagedProject()) Ui.Success("Gespeichert", _podcast?.Name ?? "Podcast");
     }
 
-    public async void OpenProject(string path)
+    internal bool FlushManagedProject()
     {
+        if (_podcast == null || _store == null) return true;
         try
         {
-            StopPlayback();
-            _project = VideoProject.FromJson(await File.ReadAllTextAsync(path));
-            _projectPath = path;
-            _undo.Clear(); _redo.Clear();
-            Timeline.Project = _project;
-            RebuildMediaList();
-            BuildInspector();
+            _podcast.Timeline = _project;
+            _store.Save(_podcast);
+            _loadedModified = _podcast.Modified;
             _dirty = false;
-            ProjectNameText.Text = Path.GetFileNameWithoutExtension(path);
-            AppSettings.Current.AddRecent(path);
-            var missing = _project.Media.Where(m => !File.Exists(m.Path)).Select(m => m.Name).ToList();
-            if (missing.Count > 0) App.MainWindow?.ShowError("Fehlende Medien", string.Join(", ", missing));
-            foreach (var m in _project.Media.Where(m => File.Exists(m.Path)))
-            {
-                if (m.Kind != MediaKind.Audio) m.ThumbnailPath = await MediaProbe.ThumbnailAsync(m.Path, Math.Min(1, m.Duration / 3), 320);
-                _mediaCache[m.Id] = (m.ThumbnailPath, null);
-                if (m.HasAudio) _ = LoadPeaksAsync(m);
-            }
-            RebuildMediaList();
-            Timeline.Rebuild();
-            Timeline.ZoomToFit();
-            RequestFrame();
-            UpdateUndoUi();
+            ProjectNameText.Text = _podcast.Name;
+            return true;
         }
-        catch (Exception ex) { Ui.Error("Projekt öffnen", ex); }
-    }
-
-    private async void SaveProject_Click(object sender, RoutedEventArgs e) => await SaveProjectAsync();
-
-    private async Task SaveProjectAsync()
-    {
-        var path = _projectPath ?? await Ui.PickSaveFileAsync("Videoprojekt", ("Simplex-Videoprojekt", ".ssvproj"));
-        if (path == null) return;
-        await File.WriteAllTextAsync(path, _project.ToJson());
-        _projectPath = path;
-        _dirty = false;
-        ProjectNameText.Text = Path.GetFileNameWithoutExtension(path);
-        AppSettings.Current.AddRecent(path);
-        Ui.Success("Gespeichert", path);
+        catch (Exception ex)
+        {
+            _dirty = true;
+            ProjectNameText.Text = _podcast.Name + " •";
+            App.MainWindow?.ShowError("Projekt speichern", ex.Message);
+            return false;
+        }
     }
 
     // ================================================================== Eingabe
 
     private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (Busy) return;
         var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot);
         if (focused is TextBox or NumberBox or AutoSuggestBox or ComboBox or PasswordBox) return;
         bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
@@ -652,7 +707,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         {
             case VirtualKey.Space: _ = TogglePlayAsync(); break;
             case VirtualKey.S when !ctrl: SplitAtPlayhead(); break;
-            case VirtualKey.S when ctrl: _ = SaveProjectAsync(); break;
+            case VirtualKey.S when ctrl: SaveProject_Click(this, new RoutedEventArgs()); break;
             case VirtualKey.Delete: DeleteSelected(shift); break;
             case VirtualKey.Z when ctrl: Undo(); break;
             case VirtualKey.Y when ctrl: Redo(); break;
@@ -683,8 +738,6 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var items = await e.DataView.GetStorageItemsAsync();
         var files = items.OfType<Windows.Storage.StorageFile>().Select(f => f.Path).ToList();
-        var proj = files.FirstOrDefault(f => f.EndsWith(".ssvproj", StringComparison.OrdinalIgnoreCase));
-        if (proj != null) { OpenProject(proj); return; }
         if (files.Count > 0) ImportFiles(files);
     }
 }

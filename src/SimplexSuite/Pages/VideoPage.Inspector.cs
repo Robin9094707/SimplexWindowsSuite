@@ -138,7 +138,20 @@ public sealed partial class VideoPage
 
         if (audio)
         {
-            var au = Expander("Audio", "", false);
+            var au = Expander("Audio", "", true);
+            var speaker = new TextBox { Text = clip.SpeakerOverride ?? media?.Speaker ?? track.Name, MaxLength = 70 };
+            speaker.LostFocus += (_, _) =>
+            {
+                var name = speaker.Text.Trim();
+                if (name == (clip.SpeakerOverride ?? media?.Speaker ?? track.Name)) return;
+                PushUndo();
+                clip.SpeakerOverride = name.Length == 0 ? null : name;
+                MarkDirty();
+            };
+            au.Items.Add(new SettingsCard { Header = "Sprechername im Transkript", Content = speaker });
+            Toggle(au, "Stimme klarer machen", () => clip.VoiceClarity, v => clip.VoiceClarity = v);
+            if (media?.IsolatedPath != null)
+                Toggle(au, "Übersprechen reduzieren", () => clip.UseIsolation, v => clip.UseIsolation = v);
             Num(au, "Lautstärke", "%", 0, 400, 1, () => clip.Volume * 100, v => clip.Volume = v / 100, timeline: true);
             Num(au, "Einblenden", "s", 0, 30, 0.05, () => clip.AudioFadeIn, v => clip.AudioFadeIn = v);
             Num(au, "Ausblenden", "s", 0, 30, 0.05, () => clip.AudioFadeOut, v => clip.AudioFadeOut = v);

@@ -1,0 +1,710 @@
+using System.Diagnostics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
+using SimplexSuite.Core.Common;
+using SimplexSuite.Core.Media;
+using SimplexSuite.Core.Podcast;
+using SimplexSuite.Core.Video;
+using SimplexSuite.Services;
+
+namespace SimplexSuite.Pages;
+
+public sealed partial class StudioPage : Page, IDisposable
+{
+    private static readonly string[] MediaExtensions =
+        { ".mkv", ".mp4", ".mov", ".webm", ".avi", ".ts", ".wav", ".mp3", ".flac", ".m4a", ".aac", ".opus", ".ogg" };
+
+    internal PodcastProjects Store { get; } = new();
+    internal PodcastProject? Project { get; private set; }
+    private PodcastPreferences _settings = new();
+    private IReadOnlyList<StudioDevice> _microphones = Array.Empty<StudioDevice>();
+    private IReadOnlyList<StudioDevice> _cameras = Array.Empty<StudioDevice>();
+    private readonly List<MicRow> _rows = new();
+    private readonly SoundPlayback _soundPlayer = new();
+    private readonly List<(SoundPad Sound, string File, double At)> _soundEvents = new();
+    private readonly Dictionary<string, string> _takeSounds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(85) };
+    private StreamDeckKeys? _keys;
+    private PodcastCapture? _capture;
+    private CancellationTokenSource? _work;
+    private bool _form;
+    private bool _started;
+    private bool _stopping;
+    private bool _cameraScan;
+    private double _takeBase;
+    private DateTime _nextDeviceCheck;
+    internal bool Recording => _capture != null;
+    internal bool Busy => _work != null || _stopping;
+
+    private sealed record MicRow(ComboBox Device, TextBox Name, ProgressBar Meter, ToggleButtonAdapter Mute, TextBlock State);
+
+    public StudioPage()
+    {
+        InitializeComponent();
+        _timer.Tick += (_, _) => Tick();
+        Loaded += async (_, _) =>
+        {
+            if (_started) { RefreshProjectList(); return; }
+            _started = true;
+            _form = true;
+            try { _settings = Store.LoadPreferences(); }
+            catch (Exception ex) { Ui.Error("Studio-Einstellungen", ex); }
+            if (_settings.Hosts.Count == 0) _settings.Hosts.Add(new HostProfile());
+            _settings.HostId = _settings.ActiveHost.Id;
+            ClarityBox.IsChecked = _settings.VoiceClarity;
+            BleedBox.IsChecked = _settings.ReduceBleed;
+            MonitorBox.IsChecked = _settings.PlaySoundsLive;
+            QualityBox.SelectedIndex = _settings.HighQuality ? 1 : 0;
+            _form = false;
+            ShowProfiles();
+            if (_settings.LastProject is Guid id)
+            {
+                try { Project = Store.Load(id); }
+                catch (Exception ex) { App.MainWindow?.ShowError("Letztes Projekt", ex.Message); }
+            }
+            RefreshProjectList();
+            _keys = new StreamDeckKeys(App.MainWindow!.Hwnd, TriggerSound);
+            BuildSounds();
+            _timer.Start();
+            RefreshMicrophones();
+            await RefreshCamerasAsync();
+        };
+    }
+
+    private void Tick()
+    {
+        if (_capture is { } take && !_stopping)
+        {
+            ClockText.Text = TimeFormat.Format(take.Elapsed, false);
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                var row = _rows[i];
+                row.Meter.Value = take.Peak(i) * 100;
+                if (take.Missing(i)) row.State.Text = "Getrennt";
+                else if (row.Mute.Value) row.State.Text = "Stumm";
+                else if (row.Meter.Value >= 98) row.State.Text = "Übersteuert";
+                else row.State.Text = "";
+            }
+            if (take.CameraFailed) DevicesText.Text = "Eine Kamera hat die Aufnahme unterbrochen.";
+        }
+        else if (!Busy && DateTime.UtcNow >= _nextDeviceCheck)
+        {
+            _nextDeviceCheck = DateTime.UtcNow.AddSeconds(3);
+            RefreshMicrophones();
+        }
+    }
+
+    private void RefreshMicrophones()
+    {
+        try
+        {
+            var devices = PodcastCapture.Microphones();
+            if (_rows.Count == 0 || !devices.SequenceEqual(_microphones))
+            {
+                _microphones = devices;
+                BuildMicRows();
+            }
+            DevicesText.Text = $"{devices.Count} Mikrofone · {_cameras.Count} Kameras erkannt";
+        }
+        catch (Exception ex) { DevicesText.Text = "Mikrofone konnten nicht gelesen werden: " + ex.Message; }
+    }
+
+    private async Task RefreshCamerasAsync()
+    {
+        if (_cameraScan || Recording) return;
+        _cameraScan = true;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            _cameras = await PodcastCapture.CamerasAsync(timeout.Token);
+            DevicesText.Text = $"{_microphones.Count} Mikrofone · {_cameras.Count} Kameras erkannt";
+        }
+        catch (Exception ex) { DevicesText.Text = "Kameras konnten nicht gelesen werden: " + ex.Message; }
+        finally
+        {
+            _cameraScan = false;
+            _form = true;
+            FillDevices(CameraOneBox, _cameras, _settings.Camera1, "Keine Kamera");
+            FillDevices(CameraTwoBox, _cameras, _settings.Camera2, "Keine Kamera");
+            _form = false;
+        }
+    }
+
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshMicrophones();
+        await RefreshCamerasAsync();
+    }
+
+    private static void FillDevices(ComboBox box, IReadOnlyList<StudioDevice> list, string? selected, string empty)
+    {
+        box.Items.Clear();
+        box.Items.Add(new StudioDevice("", empty));
+        foreach (var device in list) box.Items.Add(device);
+        var match = box.Items.OfType<StudioDevice>().FirstOrDefault(d => d.Id == selected);
+        if (match == null && !string.IsNullOrEmpty(selected))
+        {
+            match = new StudioDevice(selected, "Gespeichertes Gerät", false);
+            box.Items.Add(match);
+        }
+        box.SelectedItem = match ?? box.Items[0];
+    }
+
+    private void BuildMicRows()
+    {
+        _form = true;
+        _rows.Clear();
+        MicRows.Children.Clear();
+        var profile = _settings.ActiveHost;
+        for (int i = 0; i < profile.Mics.Count; i++)
+        {
+            int index = i;
+            var slot = profile.Mics[i];
+            var device = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
+            AutomationProperties.SetName(device, $"Mikrofon {i + 1} auswählen");
+            FillDevices(device, _microphones, slot.DeviceId, "Kein Mikrofon");
+            var name = new TextBox { Text = slot.Name, PlaceholderText = "Sprechername", MaxLength = 70, MinWidth = 0 };
+            AutomationProperties.SetName(name, $"Sprechername für Mikrofon {i + 1}");
+            var meter = new ProgressBar { Maximum = 100, IsIndeterminate = false, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(meter, $"Pegel Mikrofon {i + 1}");
+            var mute = new ToggleButtonAdapter(slot.Muted);
+            var state = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            device.SelectionChanged += (_, _) =>
+            {
+                if (_form || Recording) return;
+                var choice = (device.SelectedItem as StudioDevice)?.Id;
+                if (string.IsNullOrEmpty(choice)) choice = null;
+                if (choice != null && profile.Mics.Where((_, j) => j != index).Any(s => s.DeviceId == choice))
+                {
+                    _form = true;
+                    FillDevices(device, _microphones, slot.DeviceId, "Kein Mikrofon");
+                    _form = false;
+                    App.MainWindow?.ShowError("Mikrofon belegt", "Wähle für jede Spur ein eigenes Mikrofon aus.");
+                    return;
+                }
+                slot.DeviceId = choice;
+                SavePreferences();
+            };
+            name.LostFocus += (_, _) =>
+            {
+                var edited = name.Text.Trim();
+                if (edited.Length == 0) edited = $"Mikrofon {index + 1}";
+                if (slot.Name == edited) return;
+                slot.Name = name.Text = edited;
+                SavePreferences();
+            };
+            mute.Changed += (_, _) =>
+            {
+                slot.Muted = mute.Value;
+                _capture?.Mute(index, mute.Value);
+                SavePreferences();
+            };
+
+            var grid = new Grid { ColumnSpacing = 8, RowSpacing = 5 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(name, 1);
+            Grid.SetColumn(mute.Button, 2);
+            Grid.SetRow(meter, 1);
+            Grid.SetColumnSpan(meter, 2);
+            Grid.SetRow(state, 1);
+            Grid.SetColumn(state, 2);
+            grid.Children.Add(device);
+            grid.Children.Add(name);
+            grid.Children.Add(mute.Button);
+            grid.Children.Add(meter);
+            grid.Children.Add(state);
+            MicRows.Children.Add(grid);
+            _rows.Add(new MicRow(device, name, meter, mute, state));
+        }
+        _form = false;
+    }
+
+    private sealed class ToggleButtonAdapter
+    {
+        public Microsoft.UI.Xaml.Controls.Primitives.ToggleButton Button { get; } = new() { Content = "Stumm" };
+        public bool Value => Button.IsChecked == true;
+        public event RoutedEventHandler Changed
+        {
+            add => Button.Click += value;
+            remove => Button.Click -= value;
+        }
+        public ToggleButtonAdapter(bool initial) => Button.IsChecked = initial;
+    }
+
+    private void ShowProfiles()
+    {
+        _form = true;
+        ProfileBox.ItemsSource = _settings.Hosts.ToArray();
+        ProfileBox.SelectedItem = _settings.ActiveHost;
+        _form = false;
+        BuildMicRows();
+    }
+
+    private void Profile_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_form || !_started || Recording || ProfileBox.SelectedItem is not HostProfile profile) return;
+        _settings.HostId = profile.Id;
+        SavePreferences();
+        BuildMicRows();
+    }
+
+    private async void Profile_Click(object sender, RoutedEventArgs e)
+    {
+        if (Recording || Busy) return;
+        string? name = (await Ui.InputAsync("Neues Profil", "Name der Moderation"))?.Trim();
+        if (string.IsNullOrEmpty(name)) return;
+        var profile = new HostProfile { Name = name };
+        _settings.Hosts.Add(profile);
+        _settings.HostId = profile.Id;
+        SavePreferences();
+        ShowProfiles();
+    }
+
+    private void Cameras_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_form || !_started || Recording) return;
+        string? Read(ComboBox box) => (box.SelectedItem as StudioDevice)?.Id is { Length: > 0 } id ? id : null;
+        var c1 = Read(CameraOneBox);
+        var c2 = Read(CameraTwoBox);
+        if (c1 != null && c1 == c2)
+        {
+            _form = true;
+            FillDevices(CameraOneBox, _cameras, _settings.Camera1, "Keine Kamera");
+            FillDevices(CameraTwoBox, _cameras, _settings.Camera2, "Keine Kamera");
+            _form = false;
+            App.MainWindow?.ShowError("Kamera belegt", "Wähle zwei verschiedene Kameras aus.");
+            return;
+        }
+        _settings.Camera1 = c1;
+        _settings.Camera2 = c2;
+        SavePreferences();
+    }
+
+    private void Options_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_form || !_started) return;
+        _settings.HighQuality = QualityBox.SelectedIndex == 1;
+        _settings.VoiceClarity = ClarityBox.IsChecked == true;
+        _settings.ReduceBleed = BleedBox.IsChecked == true;
+        _settings.PlaySoundsLive = MonitorBox.IsChecked == true;
+        SavePreferences();
+    }
+
+    private void SavePreferences()
+    {
+        try { Store.SavePreferences(_settings); }
+        catch (Exception ex) { App.MainWindow?.ShowError("Studio-Einstellungen speichern", ex.Message); }
+    }
+
+    private void RefreshProjectList()
+    {
+        _form = true;
+        try
+        {
+            var projects = Store.List();
+            ProjectBox.ItemsSource = projects;
+            ProjectBox.SelectedItem = projects.FirstOrDefault(pr => pr.Id == Project?.Id);
+        }
+        finally { _form = false; }
+        UpdateControls();
+    }
+
+    private void Project_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_form || Recording || Busy || ProjectBox.SelectedItem is not PodcastProjectInfo selection) return;
+        try
+        {
+            if (Project?.Id != selection.Id) Project = Store.Load(selection.Id);
+            _settings.LastProject = Project?.Id;
+            SavePreferences();
+            UpdateControls();
+        }
+        catch (Exception ex) { Ui.Error("Podcast öffnen", ex); RefreshProjectList(); }
+    }
+
+    private async Task<bool> CreateAsync()
+    {
+        string? name = (await Ui.InputAsync("Neuer Podcast", "Titel der Folge"))?.Trim();
+        if (string.IsNullOrEmpty(name)) return false;
+        var created = new PodcastProject { Name = name, Host = _settings.ActiveHost.Name };
+        Store.Save(created);
+        Project = created;
+        _settings.LastProject = created.Id;
+        SavePreferences();
+        RefreshProjectList();
+        return true;
+    }
+
+    private async void Create_Click(object sender, RoutedEventArgs e)
+    {
+        try { await CreateAsync(); }
+        catch (Exception ex) { Ui.Error("Podcast anlegen", ex); }
+    }
+
+    private async void Rename_Click(object sender, RoutedEventArgs e)
+    {
+        if (Project == null) return;
+        var project = Project;
+        string? name = (await Ui.InputAsync("Podcast umbenennen", "Titel der Folge", project.Name))?.Trim();
+        if (string.IsNullOrEmpty(name) || name == project.Name) return;
+        string previous = project.Name;
+        try
+        {
+            project.Name = name;
+            Store.Save(project);
+            RefreshProjectList();
+        }
+        catch (Exception ex) { project.Name = previous; Ui.Error("Podcast umbenennen", ex); }
+    }
+
+    private async void Delete_Click(object sender, RoutedEventArgs e)
+    {
+        if (Project == null) return;
+        var project = Project;
+        if (!await Ui.ConfirmAsync("Podcast löschen?", $"„{project.Name}“ wird zusammen mit seinen Aufnahmen in „Gelöschte Projekte“ verschoben.", "Löschen")) return;
+        try
+        {
+            App.MainWindow?.ReleaseEditor();
+            Store.Delete(project.Id);
+            Project = null;
+            _settings.LastProject = null;
+            SavePreferences();
+            RefreshProjectList();
+        }
+        catch (Exception ex) { Ui.Error("Podcast löschen", ex); }
+    }
+
+    private void Folder_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = Project == null ? Store.Root : Store.ProjectDirectory(Project.Id);
+        Directory.CreateDirectory(folder);
+        Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+    }
+
+    private void UpdateControls()
+    {
+        bool recording = Recording;
+        bool busy = Busy;
+        ProjectControls.IsHitTestVisible = !recording && !busy;
+        ProjectBox.IsEnabled = !recording && !busy;
+        CameraPanel.IsHitTestVisible = !recording && !busy;
+        foreach (var item in CameraPanel.Children.OfType<Control>()) item.IsEnabled = !recording && !busy;
+        foreach (var box in ProjectControls.Children.OfType<CommandBar>())
+            box.IsEnabled = !recording && !busy;
+        ProfileBox.IsEnabled = ProfileButton.IsEnabled = !recording && !busy;
+        ClarityBox.IsEnabled = BleedBox.IsEnabled = !recording && !busy;
+        foreach (var row in _rows)
+        {
+            row.Device.IsEnabled = row.Name.IsEnabled = !recording && !busy;
+            row.Mute.Button.IsEnabled = !busy;
+            if (!recording) { row.Meter.Value = 0; row.State.Text = ""; }
+        }
+        RenameButton.IsEnabled = DeleteButton.IsEnabled = EditorButton.IsEnabled = Project != null && !recording && !busy;
+        RecordButton.IsEnabled = !busy;
+        RecordLabel.Text = recording ? "Aufnahme stoppen" : Project?.Timeline.Duration > 0 ? "Aufnahme fortsetzen" : "Aufnahme starten";
+        if (!recording && !busy)
+        {
+            ClockText.Text = TimeFormat.Format(Project?.Timeline.Duration ?? 0, false);
+            StatusText.Text = Project == null ? "Lege ein Projekt an oder starte direkt mit einer Aufnahme."
+                : Project.Timeline.Duration > 0 ? "Neue Aufnahmen werden am Ende der Folge angehängt." : "Die erste Aufnahme beginnt bei 00:00.";
+        }
+        App.MainWindow?.SetStudioNavigationEnabled(!recording && !busy);
+    }
+
+    private void Editor_Click(object sender, RoutedEventArgs e) => App.MainWindow?.Navigate("editor");
+
+    private async void Record_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy) return;
+        if (Recording) { await FinishRecordingAsync(); return; }
+        try
+        {
+            if (Project == null && !await CreateAsync()) return;
+            foreach (var (slot, i) in _settings.ActiveHost.Mics.Select((s, i) => (s, i)))
+            {
+                var name = _rows[i].Name.Text.Trim();
+                if (name.Length > 0) slot.Name = name;
+            }
+            SavePreferences();
+            var selected = new[] { _settings.Camera1, _settings.Camera2 }
+                .Select(id => _cameras.FirstOrDefault(c => c.Id == id)).ToArray();
+            if (_settings.ActiveHost.Mics.All(m => m.DeviceId == null) && selected.All(c => c == null))
+                throw new InvalidOperationException("Wähle mindestens ein Mikrofon oder eine angeschlossene Kamera.");
+            _takeBase = Project!.Timeline.Duration;
+            _soundEvents.Clear();
+            _takeSounds.Clear();
+            var take = new PodcastCapture();
+            PodcastCapture.KeepAwake(true);
+            try { take.Start(Store, Project.Id, _settings.ActiveHost.Mics, selected, _settings.HighQuality); }
+            catch { PodcastCapture.KeepAwake(false); throw; }
+            _capture = take;
+            UpdateControls();
+            StatusText.Text = take.Errors.Count == 0
+                ? "Aufnahme läuft · Bildschirm und PC bleiben wach."
+                : "Aufnahme läuft · " + string.Join(" · ", take.Errors);
+        }
+        catch (Exception ex) { Ui.Error("Aufnahme starten", ex); }
+    }
+
+    internal async Task<bool> FinishRecordingAsync()
+    {
+        if (_capture == null || Project == null || _stopping) return false;
+        _stopping = true;
+        var take = _capture;
+        UpdateControls();
+        StatusText.Text = "Aufnahme wird gespeichert …";
+        WorkBar.Visibility = Visibility.Visible;
+        var project = Project;
+        var previous = project.Timeline.DeepClone();
+        try
+        {
+            var captures = await take.StopAsync();
+            _capture = null;
+            PodcastCapture.KeepAwake(false);
+            if (captures.Count == 0 && _soundEvents.Count == 0)
+                throw new InvalidOperationException("Es wurden keine Aufnahmedaten gespeichert." + Environment.NewLine + string.Join(Environment.NewLine, take.Errors));
+            if ((previous.Duration <= 0 || !previous.Media.Any(m => m.HasVideo)) && captures.FirstOrDefault(c => c.Info.HasVideo) is { } picture)
+            {
+                project.Timeline.Width = _settings.HighQuality ? 1920 : 1280;
+                project.Timeline.Height = _settings.HighQuality ? 1080 : 720;
+                project.Timeline.Fps = picture.Info.Fps > 0 ? picture.Info.Fps : 24;
+            }
+            var mics = new List<IsolationInput>();
+            foreach (var item in captures)
+            {
+                var kind = item.Info.HasVideo ? TrackKind.Video : TrackKind.Audio;
+                var track = project.TrackFor(item.Key, item.Name, kind);
+                var clip = project.AddMedia(track, item.Path, item.Name, item.Info, _takeBase + item.Offset,
+                    item.Voice ? item.Name : null, take.Id, item.Voice && _settings.VoiceClarity);
+                if (item.Voice) mics.Add(new IsolationInput(project.Timeline.FindMedia(clip.MediaId)!, item.Offset));
+            }
+            foreach (var (effect, file, at) in _soundEvents)
+                project.AddMedia(project.TrackFor("sounds", "Soundeffekte", TrackKind.Audio), file, effect.Name,
+                    new MediaInfo { HasAudio = true, Kind = MediaKind.Audio, Duration = effect.Duration }, _takeBase + at);
+            try { Store.Save(project); }
+            catch { project.Timeline = previous; throw; }
+            if (_settings.ReduceBleed && mics.Count > 1)
+            {
+                StatusText.Text = "Übersprechen wird reduziert …";
+                try
+                {
+                    await Task.Run(() => MicrophoneIsolation.ProcessAsync(Store, project.Id, mics));
+                    Store.Save(project);
+                }
+                catch (Exception ex) { App.MainWindow?.ShowError("Mikrofone entkoppeln", ex.Message); }
+            }
+            RefreshProjectList();
+            if (take.Errors.Count > 0) App.MainWindow?.ShowError("Aufnahme mit Gerätehinweisen gespeichert", string.Join(" · ", take.Errors));
+            else Ui.Success("Aufnahme gespeichert", $"{captures.Count} Aufnahmespuren im Projekt „{project.Name}“.");
+            return true;
+        }
+        catch (Exception ex) { Ui.Error("Aufnahme speichern", ex); return false; }
+        finally
+        {
+            _stopping = false;
+            _capture = null;
+            PodcastCapture.KeepAwake(false);
+            WorkBar.Visibility = Visibility.Collapsed;
+            UpdateControls();
+            RefreshMicrophones();
+        }
+    }
+
+    private async void Import_Click(object sender, RoutedEventArgs e)
+    {
+        var file = await Ui.PickOpenFileAsync(MediaExtensions);
+        if (file != null) await ImportAsync(file);
+    }
+
+    internal async Task ImportAsync(string file, bool? video = null)
+    {
+        if (Recording || Busy) return;
+        try
+        {
+            if (Project == null && !await CreateAsync()) return;
+            if (video == null)
+            {
+                var includeVideo = new CheckBox { Content = "Video als eigene Spur übernehmen", IsChecked = true };
+                var dialog = new ContentDialog
+                {
+                    Title = "Aufnahme importieren",
+                    Content = new StackPanel
+                    {
+                        Spacing = 12, Children =
+                        {
+                            new TextBlock { Text = "Alle vorhandenen Audiospuren werden einzeln übernommen.", TextWrapping = TextWrapping.Wrap },
+                            includeVideo,
+                        },
+                    },
+                    PrimaryButtonText = "Importieren", CloseButtonText = "Abbrechen",
+                };
+                if (await Ui.ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+                video = includeVideo.IsChecked == true;
+            }
+            var project = Project!;
+            await RunWorkAsync("OBS-Aufnahme wird importiert …", async ct =>
+            {
+                var addition = await PodcastMedia.ImportAsync(Store, project.Id, file, project.Timeline.Duration, video.Value, ct);
+                var earlier = project.Timeline.DeepClone();
+                try
+                {
+                    if (!project.Timeline.Media.Any(m => m.HasVideo) && addition.Media.FirstOrDefault(m => m.HasVideo) is { } first)
+                    {
+                        project.Timeline.Width = first.Width + first.Width % 2;
+                        project.Timeline.Height = first.Height + first.Height % 2;
+                        if (first.Fps > 0) project.Timeline.Fps = first.Fps;
+                    }
+                    project.Timeline.Media.AddRange(addition.Media);
+                    foreach (var track in addition.Tracks)
+                        project.TrackFor(track.PodcastKey!, track.Name, track.Kind).Clips.AddRange(track.Clips);
+                    Store.Save(project);
+                }
+                catch { project.Timeline = earlier; throw; }
+                RefreshProjectList();
+                Ui.Success("Aufnahme importiert", $"{addition.Tracks.Count} separate Spuren sind im Schnitt verfügbar.");
+            });
+        }
+        catch (Exception ex) { Ui.Error("Aufnahme importieren", ex); }
+    }
+
+    private async Task RunWorkAsync(string title, Func<CancellationToken, Task> work)
+    {
+        if (Busy || Recording) return;
+        using var cts = _work = new CancellationTokenSource();
+        UpdateControls();
+        StatusText.Text = title;
+        WorkBar.Visibility = CancelWork.Visibility = Visibility.Visible;
+        try { await work(cts.Token); }
+        catch (Exception ex) { Ui.Error(title.TrimEnd('…'), ex); }
+        finally
+        {
+            _work = null;
+            WorkBar.Visibility = CancelWork.Visibility = Visibility.Collapsed;
+            UpdateControls();
+        }
+    }
+
+    private void CancelWork_Click(object sender, RoutedEventArgs e) => _work?.Cancel();
+
+    private void BuildSounds()
+    {
+        SoundGrid.Children.Clear();
+        SoundGrid.ColumnDefinitions.Clear();
+        SoundGrid.RowDefinitions.Clear();
+        for (int i = 0; i < 2; i++) SoundGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (int i = 0; i < 4; i++) SoundGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 1; i <= 8; i++)
+        {
+            int slot = i;
+            var pad = _settings.Sounds.FirstOrDefault(s => s.Slot == slot);
+            var button = new Button { Content = pad?.Name ?? $"Sound {i}", HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = pad != null };
+            AutomationProperties.SetName(button, pad == null ? $"Sound {i} unbelegt" : $"{pad.Name} abspielen");
+            button.Click += (_, _) => TriggerSound(slot);
+            var edit = new Button { Content = "Zuweisen" };
+            edit.Click += (_, _) => _ = AssignSoundAsync(slot);
+            var row = new Grid { ColumnSpacing = 5 };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(button);
+            Grid.SetColumn(edit, 1);
+            row.Children.Add(edit);
+            Grid.SetRow(row, (i - 1) / 2);
+            Grid.SetColumn(row, (i - 1) % 2);
+            SoundGrid.Children.Add(row);
+        }
+    }
+
+    private async Task AssignSoundAsync(int slot)
+    {
+        if (Recording || Busy) return;
+        try
+        {
+            var old = _settings.Sounds.FirstOrDefault(p => p.Slot == slot);
+            if (old != null)
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = old.Name, PrimaryButtonText = "Ersetzen", SecondaryButtonText = "Entfernen", CloseButtonText = "Abbrechen",
+                };
+                var choice = await Ui.ShowDialogAsync(dialog);
+                if (choice == ContentDialogResult.Secondary)
+                {
+                    _settings.Sounds.Remove(old);
+                    SavePreferences();
+                    BuildSounds();
+                    return;
+                }
+                if (choice != ContentDialogResult.Primary) return;
+            }
+
+            var path = await Ui.PickOpenFileAsync(MediaExtensions);
+            if (path == null) return;
+            await RunWorkAsync("Sound wird vorbereitet …", async ct =>
+            {
+                var info = await MediaProbe.ProbeAsync(path, ct);
+                if (!info.HasAudio || info.Duration <= 0 || info.Duration > 600)
+                    throw new InvalidDataException("Wähle eine Audiodatei mit bis zu zehn Minuten Dauer.");
+                var copy = Path.Combine(Store.EffectsDirectory, Guid.NewGuid().ToString("N") + ".wav");
+                try
+                {
+                    await PodcastMedia.RunAsync(new[] { "-i", path, "-map", "0:a:0", "-vn", "-ar", "48000", "-ac", "2",
+                        "-c:a", "pcm_s16le", copy }, ct);
+                    var probe = await MediaProbe.ProbeAsync(copy, ct);
+                    _settings.Sounds.RemoveAll(s => s.Slot == slot);
+                    _settings.Sounds.Add(new SoundPad { Name = Path.GetFileNameWithoutExtension(path), Slot = slot, File = copy, Duration = probe.Duration });
+                    SavePreferences();
+                    BuildSounds();
+                }
+                catch { File.Delete(copy); throw; }
+            });
+        }
+        catch (Exception ex) { Ui.Error("Sound zuweisen", ex); }
+    }
+
+    private void TriggerSound(int slot)
+    {
+        if (!_started || Busy) return;
+        var sound = _settings.Sounds.FirstOrDefault(s => s.Slot == slot);
+        if (sound == null) return;
+        try
+        {
+            if (_capture is { } take && Project != null)
+            {
+                double at = take.Elapsed;
+                if (!_takeSounds.TryGetValue(sound.File, out string? copy))
+                {
+                    copy = Store.NewMedia(Project.Id, ".wav");
+                    File.Copy(sound.File, copy);
+                    _takeSounds[sound.File] = copy;
+                }
+                _soundEvents.Add((sound, copy, at));
+                if (!_settings.PlaySoundsLive) return;
+            }
+            _soundPlayer.Play(sound.File);
+        }
+        catch (Exception ex) { App.MainWindow?.ShowError("Sound abspielen", ex.Message); }
+    }
+
+    private async void Hotkeys_Click(object sender, RoutedEventArgs e)
+    {
+        var available = _keys?.Available ?? Array.Empty<int>();
+        var missing = Enumerable.Range(1, 8).Except(available).ToArray();
+        string extra = missing.Length == 0 ? "" : $"\n\nWindows konnte diese Tasten nicht registrieren: {string.Join(", ", missing)}.";
+        await Ui.InfoAsync("Stream Deck",
+            "Lege im Stream Deck die Aktion „System → Hotkey“ an. Weise Strg + Umschalt + 1 bis 8 zu und belege den entsprechenden Sound hier. " +
+            "Jeder Tastendruck setzt während der Aufnahme einen eigenen Clip auf die Soundeffektspur. Für Live-Monitoring nutze Kopfhörer." + extra);
+    }
+
+    public void Dispose()
+    {
+        _work?.Cancel();
+        _timer.Stop();
+        _keys?.Dispose();
+        _soundPlayer.Dispose();
+    }
+}

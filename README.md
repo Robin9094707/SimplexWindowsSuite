@@ -1,96 +1,42 @@
-# Simplex Suite
+# Lass mal quatschen
 
-**Podcast-Studio, Video-Editor und PDF-Werkstatt in einer nativen Windows-App** – im originalen Windows‑11‑Design (WinUI 3, Mica, Fluent), läuft auf **Windows 10 (ab 1809) und Windows 11**. Komplett kostenlos, ohne Konto, ohne Cloud: alles – auch die KI – läuft lokal auf deinem PC.
+Das Podcast-Studio für die Lebenshilfe Duisburg. Windows 10 (ab 1809) und Windows 11, x64.
 
-## Download
+## Start
 
-Jeder Push baut über **GitHub Actions** automatisch:
+Unter [Releases](https://github.com/Robin9094707/SimplexWindowsSuite/releases) die Datei `LassMalQuatschen-Portable-…-x64.exe` herunterladen und öffnen. Die EXE entpackt beim ersten Start ihre Laufzeit in das Benutzerverzeichnis. Administratorrechte sind nicht erforderlich. Alternativ die ZIP entpacken und darin `SimplexSuite.exe` öffnen.
 
-| Datei | Beschreibung |
-|---|---|
-| `SimplexSuite-Setup-<version>-x64.exe` | Installer (ohne Adminrechte installierbar, Startmenü- und Desktop-Verknüpfung) |
-| `SimplexSuite-Portable-<version>-x64.zip` | Portable Version – entpacken und `SimplexSuite.exe` starten |
+Entwicklungsstände baut [GitHub Actions](https://github.com/Robin9094707/SimplexWindowsSuite/actions). Unter einem erfolgreichen Lauf liegt das Artefakt **LassMalQuatschen-Windows-x64**. **Einstellungen → Nach Updates suchen** prüft veröffentlichte Releases. Öffne eine neue EXE nach dem Schließen des laufenden Studios.
 
-Zu finden unter **Actions → letzter Lauf → Artifacts**. Für ein offizielles Release einen Tag pushen (`git tag v1.0.0 && git push --tags`) – die Dateien landen dann unter **Releases**.
+## Aufnahme
 
-Alles Nötige ist enthalten: .NET-Laufzeit, Windows App SDK, FFmpeg und das RNNoise-Modell. Es muss nichts zusätzlich installiert werden.
+1. Im Bereich **Aufnahme** ein Projekt wählen oder eine neue Folge anlegen.
+2. Bis zu vier Windows-Mikrofone auswählen, Sprecher eintragen und bei Bedarf ein Moderationsprofil anlegen. Windows-Geräte-IDs werden gespeichert. Bei einem geänderten Treiber oder USB-Anschluss kann Windows eine neue Geräte-ID vergeben.
+3. Für Video bis zu zwei DirectShow-Kameras auswählen. **Sparsam** rendert bis 720p bei 24 Bildern pro Sekunde, **Hoch** bis 1080p bei 30 Bildern pro Sekunde. Die Hardware bestimmt die erreichbare Qualität.
+4. **Aufnahme starten**. Beim Anhalten wird der Take gespeichert. **Aufnahme fortsetzen** hängt weitere Takes an die Folge an. Windows verhindert den automatischen Standby und schaltet das Display während der Aufnahme nicht automatisch ab.
 
-## Podcast-Studio
+Mikrofone landen separat als Mono-WAV mit 48 kHz und 16 Bit. Die Anwendung schreibt laufend auf die Festplatte. Im Schnitt kann man Clips und Spuren einzeln bearbeiten. **Stimme klarer machen** verwendet Rauschminderung, Hochpass, EQ und Kompression. **Übersprechen reduzieren** vergleicht den Pegel der Mikrofone eines Takes und senkt schwächere, zugleich aktive Mikrofone ab. Bei leisen oder gleichzeitigen Sprechern kann das Ergebnis abweichen. Die Rohdateien bleiben erhalten.
 
-- Wellenform-Editor mit Zoom (Strg+Mausrad), Höhenzoom (Umschalt+Mausrad), Auswahl, Markern und Abspielkopf
-- Schneiden, Kopieren, Einfügen, Löschen, Zuschneiden, Stille einfügen, Stummschalten, unbegrenztes Rückgängig
-- **Aufnehmen** direkt vom Mikrofon (an der Cursorposition einfügen)
-- Dateien einfügen oder **unterlegen** (Musik mit eigener Lautstärke und automatischen Blenden)
-- **Effekte – alle Parameter frei einstellbar, mit „Vorhören“:**
-  - Rauschunterdrückung spektral (mit gelerntem Rauschprofil oder automatisch)
-  - **KI-Rauschunterdrückung (RNNoise)**, FFT-Entrauschen, Noise Gate, De-Esser
-  - Parametrischer **Equalizer** mit beliebig vielen Bändern und Frequenzkurve
-  - Kompressor, Limiter (Look-Ahead), Hall, Echo, Tempo, Tonhöhe
-  - Verstärkung, Normalisieren, **Lautheit nach EBU R128 (LUFS)**, Blenden mit 4 Kurven
-  - **Pausen kürzen** (automatisch), Umkehren, Phase, Kanäle, eigene FFmpeg-Filterketten
-- **KI-Transkript (Whisper, lokal)** mit Wort-Zeitstempeln:
-  - Wörter anklicken und **wie in einem Textdokument herausschneiden**
-  - **Füllwörter (äh, ähm …) automatisch finden und entfernen**
-  - Suche im Transkript, Export als SRT, WebVTT oder Text
-- Lautheits-/Pegelanalyse, Kapitelmarker (in MP3/M4A eingebettet, Kapitelliste für Shownotes)
-- Export: MP3, WAV (16/24/32-bit), FLAC, M4A/AAC, Opus, Ogg – mit Titel, Interpret, Cover-Bild
+### OBS und Soundboard
 
-## Video-Editor
+**OBS-Datei importieren** extrahiert jede Audiospur in eine eigene Datei. Das Bild kann separat mit übernommen werden. Wenn OBS eine fertige Mischung und einzelne Mikrofonspuren aufgezeichnet hat, im Schnitt die Mischung oder die Einzelspuren stummschalten, damit sie sich nicht doppeln.
 
-- Mehrspur-Timeline (Video-, Audio- und Textspuren) mit Ziehen, Trimmen, Einrasten, Spurwechsel, Teilen, Duplizieren, Ripple-Löschen
-- Inspektor pro Clip: Zeit, Geschwindigkeit, Skalierung, Position, Drehung, Spiegeln, Zuschnitt, Füllen
-- **Farbkorrektur**: Helligkeit, Kontrast, Sättigung, Gamma, Farbton, Farbtemperatur, Weichzeichnen, Schärfen, Vignette
-- **Chroma Key** (Greenscreen), Deckkraft, Ein-/Ausblenden, Audio-Lautstärke, Audio-Blenden, Rauschunterdrückung
-- **Titel und Texte** mit jeder installierten Schrift, Kontur, Schatten, Hintergrundbox, Blenden
-- **Automatische Untertitel per KI** (lokal, optional ins Englische übersetzt) + SRT-Export
-- Bildgenaue Vorschau und Wiedergabe, Standbild speichern
-- Export: MP4 (H.264/H.265/AV1), WebM (VP9), MOV (ProRes), MKV, GIF oder nur Audio – auf Wunsch mit **GPU-Beschleunigung** (NVIDIA, Intel, AMD)
-- Projektformate: 16:9, 4K, Hochformat 9:16 (Reels/Shorts/TikTok), 1:1, 4:5 …
+Die bis zu acht Soundboard-Slots lassen sich mit einer Datei belegen. Im Stream Deck je Slot die Aktion **System → Hotkey** mit `Strg + Umschalt + 1` bis `8` anlegen. Jeder Tastendruck während der Aufnahme erzeugt einen verschiebbaren und löschbaren Soundclip. Für Live-Monitoring Kopfhörer nutzen.
 
-## PDF-Werkstatt
+## Schnitt, Transkript und Export
 
-- PDFs und Bilder öffnen, **zusammenführen**, Seiten per Drag & Drop sortieren, drehen, löschen, duplizieren, leere Seiten einfügen
-- Anmerkungen: Text, Freihand, Textmarker, Rechteck, Ellipse, Linie, Pfeil, Bilder/Stempel
-- **Unterschreiben** mit Maus, Stift oder Finger
-- **Abdecken** (Text ersetzen) und **sicheres Schwärzen** – die Seite wird gerastert, der Inhalt ist danach wirklich entfernt
-- **Texterkennung (OCR)** mit der Windows-OCR – macht gescannte PDFs **durchsuchbar**
-- Speichern mit Metadaten, **Passwortschutz**, Berechtigungen, Wasserzeichen und Seitenzahlen
-- Auszug als neue PDF, in Einzelseiten aufteilen, Seiten als PNG/JPEG exportieren
+- Clips ziehen, an den Rändern trimmen oder am Abspielkopf teilen. **Bereich schneiden** entfernt einen Zeitraum synchron auf allen Spuren und setzt kurze Audioblenden. Lautstärke, Stummschaltung, Blenden und Stimmfilter sind pro Clip einstellbar. Video unterstützt mehrere Bildspuren, Titel und Bildkorrekturen.
+- **Sprecher aus einem Clip aufteilen** erkennt Sprecherwechsel lokal und verteilt die Sprechabschnitte auf benannte Spuren. Bei gleichzeitigem Sprechen bleiben Stimmen im gleichen Ausschnitt hörbar.
+- **Transkript** erstellt mit einem unter **Einstellungen** geladenen Whisper-Modell Texte pro Mikrofon oder importierter Spur. **Small** ist ein guter Einstieg für 8 GB RAM. Sprecher können im Clip-Inspektor benannt werden. TXT, SRT und WebVTT stehen als Ausgabe zur Verfügung.
+- Audioexport als MP3, WAV (24 Bit), FLAC oder M4A. **Spotify · MP3** nutzt 320 kbit/s und eine Lautheitsnormalisierung mit dem Zielwert −16 LUFS Stereo. MP4 ist für Videopodcasts verfügbar. **Spur einzeln exportieren** erzeugt eine WAV mit dem Zeitraster der vollständigen Folge.
 
-## Lokale KI-Modelle
+## Projektdaten und Build
 
-Unter **Einstellungen → Spracherkennung** lassen sich Whisper-Modelle mit einem Klick laden:
+Projekte, Profile und Audio bleiben auf dem PC. Im Studio öffnet **Projektordner** den Speicherort. Gelöschte Projekte werden nach Bestätigung in **Gelöschte Projekte** verschoben. Spracherkennung verarbeitet die Aufnahmen auf dem PC. Der Modell-Download sowie die Update-Prüfung benötigen Internet.
 
-| Modell | Größe | RAM | Empfehlung |
-|---|---|---|---|
-| Tiny | 75 MB | ≈ 0,4 GB | Entwürfe |
-| Base | 142 MB | ≈ 0,5 GB | schnell |
-| Small | 466 MB | ≈ 1 GB | ältere PCs |
-| **Large v3 Turbo (Q5)** | 547 MB | ≈ 1,5 GB | **beste Wahl für 8‑GB‑PCs** |
-| Medium | 1,5 GB | ≈ 2,6 GB | sehr genau |
-| Large v3 Turbo | 1,6 GB | ≈ 3 GB | ab 16 GB RAM |
-
-## Selbst bauen
-
-Voraussetzungen: Windows 10/11, .NET 8 SDK.
+Der Windows-Workflow baut die App inklusive .NET, Windows App SDK, FFmpeg und Whisper-Laufzeit. Der Standardbranch und Versions-Tags `v2.x.y` veröffentlichen EXE und ZIP nach erfolgreichem Build. Die FFmpeg-Binärdateien stammen aus dem Gyan-Essentials-Build. Lizenzinformationen liegen im ausgelieferten FFmpeg-Ordner.
 
 ```powershell
-dotnet test tests/SimplexSuite.Core.Tests
-dotnet publish src/SimplexSuite/SimplexSuite.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained -o publish/SimplexSuite
+dotnet test tests/SimplexSuite.Core.Tests -c Release
+dotnet publish src/SimplexSuite/SimplexSuite.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true
 ```
-
-FFmpeg (`ffmpeg.exe`, `ffprobe.exe`) gehört in `publish/SimplexSuite/ffmpeg/` – oder in den Einstellungen einen eigenen Pfad angeben. Den kompletten Ablauf inkl. Installer zeigt `.github/workflows/build.yml`.
-
-## Aufbau
-
-```
-src/SimplexSuite.Core   Plattformunabhängige Logik: Audio-Engine & DSP, Lautheit, Effekte,
-                        Whisper, FFmpeg-Render-Graph für die Timeline, PDF-Export (PDFsharp)
-src/SimplexSuite        WinUI-3-Oberfläche (Windows App SDK, Community Toolkit SettingsCards)
-tests/                  xUnit-Tests der Kernlogik
-installer/              Inno-Setup-Skript
-```
-
-## Lizenzen der Komponenten
-
-FFmpeg (GPL), whisper.cpp / Whisper.net (MIT), RNNoise-Modell (BSD), PDFsharp (MIT), NAudio (MIT), Windows App SDK (MIT), Windows Community Toolkit (MIT).

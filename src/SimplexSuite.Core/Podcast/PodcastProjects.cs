@@ -1,0 +1,244 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using SimplexSuite.Core.Common;
+using SimplexSuite.Core.Media;
+using SimplexSuite.Core.Video;
+
+namespace SimplexSuite.Core.Podcast;
+
+public sealed class PodcastProject
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public string Host { get; set; } = "";
+    public DateTimeOffset Modified { get; set; }
+    public VideoProject Timeline { get; set; } = new() { Width = 1280, Height = 720 };
+
+    public Track TrackFor(string key, string name, TrackKind kind)
+    {
+        var existing = Timeline.Tracks.FirstOrDefault(t => t.PodcastKey == key);
+        if (existing != null) return existing;
+        var track = new Track { Kind = kind, Name = name, PodcastKey = key };
+        if (kind == TrackKind.Video)
+        {
+            int beforeAudio = Timeline.Tracks.FindIndex(t => t.Kind == TrackKind.Audio);
+            Timeline.Tracks.Insert(beforeAudio < 0 ? Timeline.Tracks.Count : beforeAudio, track);
+        }
+        else Timeline.Tracks.Add(track);
+        return track;
+    }
+
+    public Clip AddMedia(Track track, string path, string name, MediaInfo info, double start,
+        string? speaker = null, Guid? sessionId = null, bool voice = false)
+    {
+        var media = Timeline.Media.FirstOrDefault(m => m.Path == path);
+        if (media == null)
+        {
+            media = new MediaItem
+            {
+                Path = path, Name = name, Kind = info.Kind, Duration = info.Duration,
+                HasAudio = info.HasAudio, HasVideo = info.HasVideo, Width = info.Width,
+                Height = info.Height, Fps = info.Fps, Speaker = speaker, SessionId = sessionId,
+            };
+            Timeline.Media.Add(media);
+        }
+        var fade = Math.Min(0.028, info.Duration / 3);
+        var clip = new Clip
+        {
+            MediaId = media.Id, Name = name, Start = start, Duration = info.Duration,
+            AudioFadeIn = fade, AudioFadeOut = fade, VoiceClarity = voice,
+        };
+        track.Clips.Add(clip);
+        return clip;
+    }
+
+    /// <summary>Entfernt einen Zeitbereich auf allen Spuren und hält Bild, Ton und Effekte synchron.</summary>
+    public void CutRange(double from, double to, double fade = 0.035)
+    {
+        if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to <= from || to > Timeline.Duration + 0.001)
+            throw new ArgumentException("Wähle einen gültigen Bereich innerhalb der Timeline.");
+        foreach (var track in Timeline.Tracks)
+        {
+            foreach (var clip in track.Clips.ToArray())
+            {
+                if (clip.End <= from) continue;
+                if (clip.Start >= to)
+                {
+                    if (Math.Abs(clip.Start - to) < 0.001) clip.AudioFadeIn = Math.Max(clip.AudioFadeIn, Math.Min(fade, clip.Duration / 3));
+                    clip.Start -= to - from;
+                    continue;
+                }
+
+                double end = clip.End;
+                if (end > to)
+                {
+                    var right = clip.CloneWithNewId();
+                    right.In += (to - clip.Start) * clip.Speed;
+                    right.Start = from;
+                    right.Duration = end - to;
+                    right.FadeIn = 0;
+                    right.AudioFadeIn = Math.Min(fade, right.Duration / 3);
+                    track.Clips.Add(right);
+                }
+                if (clip.Start >= from) track.Clips.Remove(clip);
+                else
+                {
+                    clip.Duration = from - clip.Start;
+                    clip.FadeOut = 0;
+                    clip.AudioFadeOut = Math.Min(fade, clip.Duration / 3);
+                }
+            }
+            foreach (var clip in track.Clips.Where(c => Math.Abs(c.End - from) < 0.001))
+                clip.AudioFadeOut = Math.Max(clip.AudioFadeOut, Math.Min(fade, clip.Duration / 3));
+            track.Clips.Sort((a, b) => a.Start.CompareTo(b.Start));
+        }
+    }
+}
+
+public sealed class PodcastProjects
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private readonly string _root;
+    public PodcastProjects(string? root = null) => _root = root ?? Path.Combine(AppPaths.DataRoot, "Podcast");
+    public string Root => _root;
+    public string ProjectDirectory(Guid id) => Path.Combine(_root, "Projekte", id.ToString("N"));
+    public string MediaDirectory(Guid id) => Directory.CreateDirectory(Path.Combine(ProjectDirectory(id), "Medien")).FullName;
+    public string NewMedia(Guid id, string extension) => Path.Combine(MediaDirectory(id), Guid.NewGuid().ToString("N") + extension);
+    public string EffectsDirectory => Directory.CreateDirectory(Path.Combine(_root, "Sounds")).FullName;
+    private string PreferencesPath => Path.Combine(_root, "Studio.json");
+    private string ProjectPath(Guid id) => Path.Combine(ProjectDirectory(id), "Podcast.json");
+
+    public IReadOnlyList<PodcastProjectInfo> List()
+    {
+        var dir = Path.Combine(_root, "Projekte");
+        if (!Directory.Exists(dir)) return Array.Empty<PodcastProjectInfo>();
+        var projects = new List<PodcastProjectInfo>();
+        foreach (var folder in Directory.EnumerateDirectories(dir))
+        {
+            if (!Guid.TryParseExact(Path.GetFileName(folder), "N", out var id)) continue;
+            try
+            {
+                using var stream = File.OpenRead(ProjectPath(id));
+                using var doc = JsonDocument.Parse(stream);
+                var node = doc.RootElement;
+                projects.Add(new PodcastProjectInfo(id, node.GetProperty("Name").GetString() ?? "Podcast",
+                    node.TryGetProperty("Host", out var host) ? host.GetString() ?? "" : "",
+                    node.GetProperty("Modified").GetDateTimeOffset()));
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException)
+            {
+                projects.Add(new PodcastProjectInfo(id, "Projekt wiederherstellen", "", File.GetLastWriteTimeUtc(folder)));
+            }
+        }
+        return projects.OrderByDescending(p => p.Modified).ToArray();
+    }
+
+    public PodcastProject Load(Guid id)
+    {
+        var path = ProjectPath(id);
+        try { return ReadProject(path, id); }
+        catch (Exception ex) when ((ex is IOException or JsonException) && File.Exists(path + ".bak"))
+        {
+            return ReadProject(path + ".bak", id);
+        }
+    }
+
+    private static PodcastProject ReadProject(string path, Guid id)
+    {
+        var item = JsonSerializer.Deserialize<PodcastProject>(File.ReadAllText(path), Options);
+        if (item == null || item.Id != id) throw new InvalidDataException("Dieses Projekt konnte nicht gelesen werden.");
+        return item;
+    }
+
+    public void Save(PodcastProject project)
+    {
+        project.Modified = DateTimeOffset.UtcNow;
+        WriteAtomic(ProjectPath(project.Id), project);
+    }
+
+    public void Delete(Guid id)
+    {
+        var trash = Directory.CreateDirectory(Path.Combine(_root, "Gelöschte Projekte")).FullName;
+        Directory.Move(ProjectDirectory(id), Path.Combine(trash, $"{id:N}-{Guid.NewGuid():N}"));
+    }
+
+    public PodcastPreferences LoadPreferences()
+    {
+        if (!File.Exists(PreferencesPath)) return new();
+        try { return JsonSerializer.Deserialize<PodcastPreferences>(File.ReadAllText(PreferencesPath), Options) ?? new(); }
+        catch (JsonException) when (File.Exists(PreferencesPath + ".bak"))
+        {
+            return JsonSerializer.Deserialize<PodcastPreferences>(File.ReadAllText(PreferencesPath + ".bak"), Options) ?? new();
+        }
+    }
+
+    public void SavePreferences(PodcastPreferences settings) => WriteAtomic(PreferencesPath, settings);
+
+    private static void WriteAtomic<T>(string path, T value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, value, Options);
+                stream.Flush(flushToDisk: true);
+            }
+            if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+            else File.Move(temp, path);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+}
+
+public sealed record PodcastProjectInfo(Guid Id, string Name, string Host, DateTimeOffset Modified)
+{
+    public override string ToString() => string.IsNullOrWhiteSpace(Host) ? Name : $"{Name} · {Host}";
+}
+
+public sealed class PodcastPreferences
+{
+    public Guid? LastProject { get; set; }
+    public Guid? HostId { get; set; }
+    public List<HostProfile> Hosts { get; set; } = new();
+    public List<SoundPad> Sounds { get; set; } = new();
+    public string? Camera1 { get; set; }
+    public string? Camera2 { get; set; }
+    public bool HighQuality { get; set; }
+    public bool VoiceClarity { get; set; } = true;
+    public bool ReduceBleed { get; set; }
+    public bool PlaySoundsLive { get; set; }
+
+    [JsonIgnore] public HostProfile ActiveHost =>
+        Hosts.FirstOrDefault(h => h.Id == HostId) ?? Hosts.First();
+}
+
+public sealed class HostProfile
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Studio";
+    public List<MicrophoneSlot> Mics { get; set; } = Enumerable.Range(1, 4)
+        .Select(index => new MicrophoneSlot { Name = $"Mikrofon {index}" }).ToList();
+    public override string ToString() => Name;
+}
+
+public sealed class MicrophoneSlot
+{
+    public string? DeviceId { get; set; }
+    public string Name { get; set; } = "";
+    public bool Muted { get; set; }
+}
+
+public sealed class SoundPad
+{
+    public int Slot { get; set; }
+    public string Name { get; set; } = "";
+    public string File { get; set; } = "";
+    public double Duration { get; set; }
+}

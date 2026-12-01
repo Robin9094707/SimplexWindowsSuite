@@ -5,6 +5,7 @@ namespace SimplexSuite;
 
 public partial class App : Application
 {
+    private Mutex? _instance;
     public static MainWindow? MainWindow { get; private set; }
 
     public App()
@@ -16,8 +17,8 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        AppPaths.CleanupTemp();
-        Core.Pdf.PdfFontResolver.Install();
+        _instance = new Mutex(true, @"Local\LebenshilfePodcastStudio", out bool firstInstance);
+        if (!firstInstance) { Exit(); return; }
         MainWindow = new MainWindow();
         MainWindow.Activate();
         var args2 = Environment.GetCommandLineArgs().Skip(1).ToList();

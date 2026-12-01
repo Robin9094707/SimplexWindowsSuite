@@ -30,10 +30,16 @@ public sealed partial class MainWindow : Window
 
         ApplyTheme(AppSettings.Current.Theme);
         ApplyBackdrop(AppSettings.Current.Backdrop);
-        NavView.SelectedItem = NavView.MenuItems[0];
+        ShowPage("studio");
         NavView.Loaded += (_, _) =>
         {
             if (NavView.SettingsItem is NavigationViewItem s) { s.Content = "Einstellungen"; ToolTipService.SetToolTip(s, "Einstellungen"); }
+            SetStudioNavigationEnabled(!Studio.Busy && !Studio.Recording);
+            if (_pendingFile is { } file)
+            {
+                _pendingFile = null;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => OpenFile(file));
+            }
             if (_pendingPage != null)
             {
                 var p = _pendingPage;
@@ -44,23 +50,46 @@ public sealed partial class MainWindow : Window
         Closed += OnClosed;
     }
 
+    private StudioPage Studio => (StudioPage)_pages["studio"];
+    private bool _canClose;
+
     private async void OnClosed(object sender, WindowEventArgs args)
     {
-        foreach (var p in _pages.Values)
+        if (!_canClose)
         {
-            if (p is IClosableEditor ed && ed.HasUnsavedChanges)
+            if (Studio.Busy || _pages.TryGetValue("editor", out var editor) && editor is VideoPage { Busy: true })
             {
                 args.Handled = true;
-                var ok = await Ui.ConfirmAsync("Ungespeicherte Änderungen",
-                    "Es gibt ungespeicherte Änderungen. Trotzdem beenden?", "Beenden", "Abbrechen");
-                if (!ok) return;
-                foreach (var q in _pages.Values) (q as IClosableEditor)?.DiscardChanges();
-                Close();
+                ShowMessage("Vorgang läuft", "Warte, bis der Vorgang fertig ist oder brich ihn im Studio ab.", InfoBarSeverity.Informational);
+                return;
+            }
+            if (Studio.Recording)
+            {
+                args.Handled = true;
+                if (!await Ui.ConfirmAsync("Aufnahme beenden?", "Die aktuelle Aufnahme wird gespeichert und das Studio geschlossen.", "Speichern und schließen")) return;
+                if (await Studio.FinishRecordingAsync()) { _canClose = true; Close(); }
+                return;
+            }
+            if (_pages.TryGetValue("editor", out editor) && editor is VideoPage { HasUnsavedChanges: true } pending)
+            {
+                args.Handled = true;
+                if (pending.FlushManagedProject()) { _canClose = true; Close(); }
                 return;
             }
         }
-        foreach (var p in _pages.Values) (p as IDisposable)?.Dispose();
+        foreach (var page in _pages.Values) (page as IDisposable)?.Dispose();
         AppPaths.CleanupTemp();
+    }
+
+    internal void SetStudioNavigationEnabled(bool enabled)
+    {
+        EditorNav.IsEnabled = enabled && _pages.TryGetValue("studio", out var page) && page is StudioPage { Project: not null };
+        if (NavView.SettingsItem is NavigationViewItem settings) settings.IsEnabled = enabled;
+    }
+
+    internal void ReleaseEditor()
+    {
+        if (_pages.Remove("editor", out var page)) (page as IDisposable)?.Dispose();
     }
 
     public void ApplyTheme(string theme)
@@ -100,38 +129,40 @@ public sealed partial class MainWindow : Window
 
     private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        var tag = args.IsSettingsSelected ? "settings" : (args.SelectedItem as NavigationViewItem)?.Tag as string ?? "home";
+        var tag = args.IsSettingsSelected ? "settings" : (args.SelectedItem as NavigationViewItem)?.Tag as string ?? "studio";
         ShowPage(tag);
     }
 
-    public T ShowPage<T>(string tag) where T : Page => (T)ShowPage(tag);
-
-    public Page ShowPage(string tag)
+    private void ShowPage(string tag)
     {
+        if (_pages.TryGetValue("studio", out var current) && current is StudioPage { Recording: true } or StudioPage { Busy: true })
+            tag = "studio";
+        if (tag == "editor" && (!_pages.TryGetValue("studio", out current) || current is not StudioPage { Project: not null }))
+            tag = "studio";
+        if (tag is not ("studio" or "editor" or "settings")) tag = "studio";
+        if (ContentFrame.Content is VideoPage oldEditor && tag != "editor" && !oldEditor.Suspend())
+        {
+            if (!ReferenceEquals(NavView.SelectedItem, EditorNav)) NavView.SelectedItem = EditorNav;
+            return;
+        }
         if (!_pages.TryGetValue(tag, out var page))
         {
             page = tag switch
             {
-                "podcast" => new PodcastPage(),
-                "video" => new VideoPage(),
-                "pdf" => new PdfPage(),
+                "editor" => new VideoPage(),
                 "settings" => new SettingsPage(),
-                _ => new HomePage(),
+                _ => new StudioPage(),
             };
             _pages[tag] = page;
         }
-        ContentFrame.Content = page;
-        // Auswahl im Navigationsbereich synchronisieren
-        if (tag == "settings") NavView.SelectedItem = NavView.SettingsItem;
-        else
-        {
-            var item = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string) == tag);
-            if (item != null && !ReferenceEquals(NavView.SelectedItem, item)) NavView.SelectedItem = item;
-        }
-        return page;
+        if (page is VideoPage editor) editor.OpenManaged(Studio.Project!, Studio.Store);
+        if (!ReferenceEquals(ContentFrame.Content, page)) ContentFrame.Content = page;
+        var item = tag == "settings" ? NavView.SettingsItem : tag == "editor" ? EditorNav : StudioNav;
+        if (!ReferenceEquals(NavView.SelectedItem, item)) NavView.SelectedItem = item;
     }
 
     private string? _pendingPage;
+    private string? _pendingFile;
 
     public void Navigate(string tag)
     {
@@ -141,19 +172,9 @@ public sealed partial class MainWindow : Window
 
     public void OpenFile(string path)
     {
-        try { path = Path.GetFullPath(path); } catch { }
-        var ext = Path.GetExtension(path).ToLowerInvariant();
-        if (ext == ".pdf") ShowPage<PdfPage>("pdf").OpenFiles(new[] { path });
-        else if (ext == ".ssvproj") ShowPage<VideoPage>("video").OpenProject(path);
-        else if (ext is ".mp4" or ".mov" or ".mkv" or ".webm" or ".avi" or ".m4v") ShowPage<VideoPage>("video").ImportFiles(new[] { path });
-        else if (Core.Audio.AudioIO.SupportedExtensions.Contains(ext)) ShowPage<PodcastPage>("podcast").OpenFile(path);
-        else if (Core.Media.MediaProbe.IsImage(path)) ShowPage<PdfPage>("pdf").OpenFiles(new[] { path });
-    }
-
-    public void SetTitle(string? document)
-    {
-        TitleText.Text = string.IsNullOrEmpty(document) ? "Simplex Suite" : $"{document} – Simplex Suite";
-        Title = TitleText.Text;
+        if (!NavView.IsLoaded) { _pendingFile = path; return; }
+        Navigate("studio");
+        _ = Studio.ImportAsync(path, video: true);
     }
 
     public void ShowMessage(string title, string message, InfoBarSeverity severity = InfoBarSeverity.Success)

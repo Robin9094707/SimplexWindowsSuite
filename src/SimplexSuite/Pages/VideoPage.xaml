@@ -18,21 +18,24 @@
         </Grid.RowDefinitions>
 
         <StackPanel Orientation="Horizontal" Spacing="12">
-            <TextBlock Text="Video" Style="{StaticResource TitleTextBlockStyle}" />
+            <TextBlock Text="Schnitt &amp; Export" Style="{StaticResource TitleTextBlockStyle}" />
             <TextBlock x:Name="ProjectNameText" VerticalAlignment="Bottom" Margin="0,0,0,4" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Neues Projekt" />
         </StackPanel>
 
-        <CommandBar Grid.Row="1" HorizontalAlignment="Left" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+        <CommandBar x:Name="EditorCommands" Grid.Row="1" HorizontalAlignment="Left" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
             <AppBarButton Label="Importieren" Click="Import_Click" ToolTipService.ToolTip="Videos, Audio und Bilder importieren (Strg+I)">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8B5;" /></AppBarButton.Icon>
             </AppBarButton>
             <AppBarButton Label="Text" Click="AddText_Click" ToolTipService.ToolTip="Titel / Text am Abspielkopf einfügen">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8D2;" /></AppBarButton.Icon>
             </AppBarButton>
-            <AppBarButton Label="Untertitel (KI)" Click="Subtitles_Click" ToolTipService.ToolTip="Untertitel lokal mit Whisper erzeugen">
+            <AppBarButton Label="Transkript" Click="PodcastTranscript_Click" ToolTipService.ToolTip="Transkripte je Mikrofon oder OBS-Spur">
                 <AppBarButton.Icon><FontIcon Glyph="&#xED1E;" /></AppBarButton.Icon>
             </AppBarButton>
-            <AppBarButton Label="Exportieren" Click="Export_Click" ToolTipService.ToolTip="Video rendern (Strg+E)">
+            <AppBarButton Label="Bereich schneiden" Click="CutRange_Click" ToolTipService.ToolTip="Bereich aus allen Spuren schneiden und Lücke schließen">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE8C6;" /></AppBarButton.Icon>
+            </AppBarButton>
+            <AppBarButton Label="Exportieren" Click="Export_Click" ToolTipService.ToolTip="Podcast exportieren (Strg+E)">
                 <AppBarButton.Icon><FontIcon Glyph="&#xEDE1;" /></AppBarButton.Icon>
             </AppBarButton>
             <AppBarSeparator />
@@ -53,12 +56,10 @@
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8C8;" /></AppBarButton.Icon>
             </AppBarButton>
             <CommandBar.SecondaryCommands>
-                <AppBarButton Label="Neues Projekt" Click="New_Click">
-                    <AppBarButton.Icon><FontIcon Glyph="&#xE710;" /></AppBarButton.Icon>
-                </AppBarButton>
-                <AppBarButton Label="Projekt öffnen …" Click="OpenProject_Click">
-                    <AppBarButton.Icon><FontIcon Glyph="&#xE8E5;" /></AppBarButton.Icon>
-                </AppBarButton>
+                <AppBarButton Label="Sound am Abspielkopf einfügen" Click="InsertSound_Click" />
+                <AppBarButton Label="Sprecher aus einem Clip aufteilen" Click="SeparateSpeakers_Click" />
+                <AppBarButton Label="Spur einzeln exportieren" Click="ExportTrack_Click" />
+                <AppBarButton Label="Untertitel als Clips erzeugen" Click="Subtitles_Click" />
                 <AppBarButton Label="Projekt speichern" Click="SaveProject_Click">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE74E;" /></AppBarButton.Icon>
                 </AppBarButton>
@@ -89,7 +90,7 @@
         </CommandBar>
 
         <!-- Oberer Bereich -->
-        <Grid Grid.Row="2" ColumnSpacing="12">
+        <Grid x:Name="EditingControls" Grid.Row="2" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="MediaColumn" Width="260" />
                 <ColumnDefinition Width="*" MinWidth="240" />
