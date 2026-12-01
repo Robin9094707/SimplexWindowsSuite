@@ -31,7 +31,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     private bool _disposed;
     private string? _previewFile;
     private MediaSource? _previewSource;
-    public bool Busy => _busyCts != null;
+    public bool Busy => _busyCts != null || _recordingCorrection;
     private bool _dirty;
     private readonly Stack<string> _undo = new();
     private readonly Stack<string> _redo = new();

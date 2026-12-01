@@ -11,6 +11,7 @@ namespace SimplexSuite.Pages;
 public sealed partial class VideoPage
 {
     private string? _listenSpeaker;
+    private bool _recordingCorrection;
 
     private MenuFlyout CreateClipMenu(Track track, Clip clip)
     {
@@ -27,6 +28,11 @@ public sealed partial class VideoPage
                     Math.Min(clip.End, range?.End ?? clip.End), clip.SpeakerOverride ??
                     _project.FindMedia(clip.MediaId)?.Speaker ?? track.Name);
             });
+        Add("Markierten Bereich schneiden …", async () =>
+        {
+            if (Timeline.Range is { } range) await ConfirmCutAsync(range.Start, range.End, "Markierten Zeitraum entfernen?");
+            else await Ui.InfoAsync("Bereich schneiden", "Halte Umschalt gedrückt und ziehe über den zu entfernenden Abschnitt.");
+        });
         Add("Clip löschen …", async () =>
         {
             Timeline.ClearRange();
@@ -124,16 +130,30 @@ public sealed partial class VideoPage
                 if (take.Elapsed >= 50) end.Hide();
             };
             ContentDialogResult result;
+            _recordingCorrection = true;
             timer.Start();
             try { result = await Ui.ShowDialogAsync(end); }
             finally
             {
                 timer.Stop();
-                raw = (await take.StopAsync()).FirstOrDefault();
+                try { raw = (await take.StopAsync()).FirstOrDefault(); }
+                finally { _recordingCorrection = false; }
             }
             if (result != ContentDialogResult.Primary || raw == null) return;
             fit = store.NewMedia(project.Id, ".wav");
-            await PodcastReplacement.PrepareAsync(raw.Path, fit, to - from, CancellationToken.None, enhance.IsChecked == true);
+            var original = _project.FindClip(clipId)?.Clip;
+            var media = original != null ? _project.FindMedia(original.MediaId) : null;
+            var reference = original?.UseIsolation == true ? media?.IsolatedPath ?? media?.Path : media?.Path;
+            double referenceStart = original == null ? 0 : original.In + (from - original.Start) * original.Speed;
+            bool prepared = false;
+            await RunBusyAsync("Neuaufnahme wird vorbereitet", async (progress, ct) =>
+            {
+                await PodcastReplacement.PrepareAsync(raw.Path, fit, to - from, ct, enhance.IsChecked == true,
+                    reference, referenceStart, (to - from) * (original?.Speed ?? 1));
+                prepared = true;
+                progress.Report(1);
+            });
+            if (!prepared) return;
 
             using var player = new SoundPlayback();
             var play = new Button { Content = "Neue Aufnahme vorhören" };

@@ -7,7 +7,8 @@ namespace SimplexSuite.Core.Podcast;
 
 public static class PodcastReplacement
 {
-    public static async Task PrepareAsync(string input, string output, double target, CancellationToken ct, bool matchTone = false)
+    public static async Task PrepareAsync(string input, string output, double target, CancellationToken ct, bool matchTone = false, string? reference = null,
+        double referenceStart = 0, double referenceLength = 0)
     {
         if (target < 0.075 || target > 45) throw new ArgumentOutOfRangeException(nameof(target));
         // Leave small natural breaths intact, while removing leading and trailing recording silence.
@@ -23,7 +24,17 @@ public static class PodcastReplacement
             if (ratio is < 0.45 or > 2.2)
                 throw new InvalidDataException("Die neue Aufnahme hat eine sehr andere Länge. Sprich das Wort etwas passender ein oder markiere den ganzen Satz.");
             var filters = new List<string>();
-            if (matchTone) filters.AddRange(new[] { "highpass=f=65", "afftdn=nr=7:nf=-43", "acompressor=threshold=0.22:ratio=1.7:attack=10:release=90" });
+            if (matchTone)
+            {
+                filters.AddRange(new[] { "highpass=f=65", "afftdn=nr=7:nf=-43", "acompressor=threshold=0.22:ratio=1.7:attack=10:release=90" });
+                if (reference != null && File.Exists(reference) && referenceLength > 0)
+                {
+                    var originalLevel = await LevelAsync(reference, referenceStart, referenceLength, ct);
+                    var newLevel = await LevelAsync(trim, 0, info.Duration, ct);
+                    if (originalLevel is double originalDb && newLevel is double correctionDb)
+                        filters.Add($"volume={TimeFormat.Inv(Math.Clamp(originalDb - correctionDb, -5, 5))}dB");
+                }
+            }
             if (ratio is < 0.5 or > 2) { double factor = Math.Sqrt(ratio); filters.Add($"atempo={TimeFormat.Inv(factor)}"); ratio = factor; }
             filters.Add($"atempo={TimeFormat.Inv(ratio)}");
             filters.Add("apad");
@@ -31,6 +42,16 @@ public static class PodcastReplacement
                 "-t", TimeFormat.Inv(target), "-c:a", "pcm_s16le", output }, ct);
         }
         finally { File.Delete(trim); }
+    }
+
+    private static async Task<double?> LevelAsync(string path, double from, double length, CancellationToken ct)
+    {
+        var result = await Ffmpeg.RunAsync(new[] { "-hide_banner", "-nostats", "-ss", TimeFormat.Inv(from), "-i", path,
+            "-t", TimeFormat.Inv(length), "-vn", "-af", "volumedetect", "-f", "null", "-" }, ct);
+        var match = System.Text.RegularExpressions.Regex.Match(result.StdErr, @"mean_volume: (-?[0-9.]+) dB");
+        if (result.ExitCode == 0 && double.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var value)) return value;
+        return null;
     }
 
     public static Clip Apply(PodcastProject project, Guid clipId, double from, double to,

@@ -128,7 +128,7 @@ internal static class PodcastOpenAi
         form.Add(new StringContent(model), "model");
         form.Add(new StringContent(words ? "verbose_json" : "json"), "response_format");
         if (words) form.Add(new StringContent("word"), "timestamp_granularities[]");
-        if (language != "auto" && model != "gpt-transcribe") form.Add(new StringContent(language), "language");
+        if (language != "auto") form.Add(new StringContent(language), model == "gpt-transcribe" ? "languages[]" : "language");
         var audio = new StreamContent(wav);
         audio.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
         form.Add(audio, "file", "podcast.wav");
