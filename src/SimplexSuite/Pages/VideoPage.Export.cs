@@ -204,8 +204,9 @@ public sealed partial class VideoPage
             {
                 ModelPath = model.LocalPath, Language = lang, Translate = translate.IsOn, Threads = AppSettings.Current.WhisperThreads, Verbatim = false,
             }, whisperProgress, ct);
-            PushUndo();
             var track = _project.Tracks.FirstOrDefault(t => t.Kind == TrackKind.Text && t.Name == "Untertitel");
+            if (track is { Clips.Count: > 0 } && !await Ui.ConfirmAsync("Untertitel ersetzen?", "Die bestehenden Untertitelclips auf dieser Spur werden ersetzt.", "Ersetzen")) return;
+            PushUndo();
             if (track == null)
             {
                 track = new Track { Name = "Untertitel", Kind = TrackKind.Text };

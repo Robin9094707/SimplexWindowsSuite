@@ -25,28 +25,46 @@ public static class WhisperModels
 
     public static IEnumerable<WhisperModelInfo> Installed => All.Where(m => m.IsInstalled);
 
-    public static async Task DownloadAsync(WhisperModelInfo model, IProgress<double>? progress, CancellationToken ct)
+    public static async Task DownloadAsync(WhisperModelInfo model, IProgress<ModelDownload>? progress, CancellationToken ct)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("SimplexSuite/1.0");
-        using var resp = await http.GetAsync(model.Url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromHours(2));
+        var token = timeout.Token;
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("LassMalQuatschen/2.1");
+        using var resp = await http.GetAsync(model.Url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        long total = resp.Content.Headers.ContentLength ?? model.SizeMb * 1024L * 1024;
+        long? total = resp.Content.Headers.ContentLength;
         var tmp = model.LocalPath + ".part";
-        await using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-        await using (var dst = File.Create(tmp))
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        double last = 0;
+        long read = 0;
+        try
         {
-            var buffer = new byte[1 << 16];
-            long read = 0;
-            int n;
-            while ((n = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            await using (var src = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+            await using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
             {
-                await dst.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
-                read += n;
-                progress?.Report((double)read / total);
+                var buffer = new byte[65536];
+                int n;
+                while ((n = await src.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                {
+                    await dst.WriteAsync(buffer.AsMemory(0, n), token).ConfigureAwait(false);
+                    read += n;
+                    double seconds = watch.Elapsed.TotalSeconds;
+                    if (seconds - last >= 0.25)
+                    {
+                        last = seconds;
+                        progress?.Report(new ModelDownload(read, total, read / seconds));
+                    }
+                }
             }
+            token.ThrowIfCancellationRequested();
+            if ((total.HasValue && read != total.Value) || read < model.SizeMb * 1024L * 1024 * 8 / 10)
+                throw new InvalidDataException("Der Download ist unvollständig.");
+            File.Move(tmp, model.LocalPath, true);
+            progress?.Report(new ModelDownload(read, read, read / Math.Max(0.1, watch.Elapsed.TotalSeconds)));
         }
-        File.Move(tmp, model.LocalPath, true);
+        finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
 
     public static void Delete(WhisperModelInfo model)
@@ -63,3 +81,5 @@ public static class WhisperModels
         ("ar", "Arabisch"), ("zh", "Chinesisch"), ("ja", "Japanisch"), ("ko", "Koreanisch"), ("hi", "Hindi"),
     };
 }
+
+public sealed record ModelDownload(long ReceivedBytes, long? TotalBytes, double BytesPerSecond);

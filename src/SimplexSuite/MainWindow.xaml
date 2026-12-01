@@ -3,7 +3,7 @@
     x:Class="SimplexSuite.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Lass mal quatschen">
+    Title="Lass mal quatschen Podcast">
 
     <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
@@ -15,7 +15,7 @@
         <Grid x:Name="AppTitleBar" Height="48" Padding="16,0,0,0">
             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                 <Image Source="ms-appx:///Assets/AppIcon.png" Width="18" Height="18" />
-                <TextBlock x:Name="TitleText" Text="Lass mal quatschen" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleText" Text="Lass mal quatschen Podcast" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
 

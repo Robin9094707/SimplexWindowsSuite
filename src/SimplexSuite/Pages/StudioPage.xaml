@@ -3,8 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <ScrollViewer>
-        <Grid MaxWidth="1320" Padding="30,22,30,30" RowSpacing="16">
+    <ScrollViewer x:Name="StudioViewport" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" SizeChanged="StudioViewport_SizeChanged">
+        <Grid x:Name="StudioContent" HorizontalAlignment="Left" MaxWidth="1440" Padding="20,22,20,30" RowSpacing="16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -12,7 +12,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <StackPanel Spacing="6">
-                <TextBlock Text="Lass mal quatschen" Style="{StaticResource TitleLargeTextBlockStyle}" />
+                <TextBlock Text="Lass mal quatschen Podcast" Style="{StaticResource TitleLargeTextBlockStyle}" />
                 <TextBlock Text="Podcast-Studio der Lebenshilfe Duisburg" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
 
@@ -20,7 +20,7 @@
                 <StackPanel Spacing="14">
                     <StackPanel x:Name="ProjectControls" Spacing="10">
                         <TextBlock Text="Podcast-Projekt" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <CommandBar IsDynamicOverflowEnabled="True" DefaultLabelPosition="Right" HorizontalAlignment="Left">
+                        <CommandBar IsDynamicOverflowEnabled="True" DefaultLabelPosition="Right" HorizontalAlignment="Stretch">
                             <AppBarButton Icon="Add" Label="Neues Projekt" Click="Create_Click" />
                             <AppBarButton x:Name="RenameButton" Icon="Rename" Label="Umbenennen" Click="Rename_Click" />
                             <AppBarButton x:Name="DeleteButton" Icon="Delete" Label="Löschen" Click="Delete_Click" />
@@ -29,6 +29,8 @@
                         </CommandBar>
                         <ComboBox x:Name="ProjectBox" HorizontalAlignment="Stretch" PlaceholderText="Podcast auswählen …"
                                   AutomationProperties.Name="Podcast-Projekt" SelectionChanged="Project_Changed" />
+                        <TextBlock x:Name="ProjectDetails" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Button x:Name="SpeechSettings" Content="Transkription &amp; OpenAI für dieses Projekt" Click="SpeechSettings_Click" />
                     </StackPanel>
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
@@ -46,16 +48,28 @@
                         <TextBlock x:Name="ClockText" Grid.Column="2" FontFamily="Consolas" FontSize="25"
                                    HorizontalAlignment="Right" VerticalAlignment="Center" Text="00:00" />
                     </Grid>
+                    <Expander x:Name="LivePanel" Header="Live-Transkript und Zwischenstand" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="LiveState" TextWrapping="Wrap" />
+                            <ScrollViewer MaxHeight="180"><TextBlock x:Name="LiveText" TextWrapping="Wrap" IsTextSelectionEnabled="True" /></ScrollViewer>
+                            <Button x:Name="LiveSummaryButton" Content="Zwischenstand mit OpenAI" Click="LiveSummary_Click" />
+                            <RichTextBlock x:Name="LiveSummaryText" />
+                        </StackPanel>
+                    </Expander>
                     <TextBlock x:Name="StatusText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <ProgressBar x:Name="WorkBar" IsIndeterminate="True" Visibility="Collapsed" />
                     <Button x:Name="CancelWork" Content="Abbrechen" Click="CancelWork_Click" Visibility="Collapsed" />
                 </StackPanel>
             </Border>
 
-            <Grid Grid.Row="2" ColumnSpacing="16">
+            <Grid Grid.Row="2" ColumnSpacing="16" RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="3*" />
-                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition x:Name="CameraColumn" Width="2*" />
                 </Grid.ColumnDefinitions>
                 <Border Style="{StaticResource CardBorderStyle}" Padding="18">
                     <StackPanel Spacing="12">
@@ -74,7 +88,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="18">
+                <Border x:Name="CameraCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="18">
                     <StackPanel x:Name="CameraPanel" Spacing="12">
                         <TextBlock Text="Videopodcast" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <ComboBox x:Name="CameraOneBox" Header="Kamera 1" HorizontalAlignment="Stretch" SelectionChanged="Cameras_Changed" />

@@ -70,7 +70,7 @@ internal sealed class PodcastCapture
     }
 
     public void Start(PodcastProjects store, Guid project, IReadOnlyList<MicrophoneSlot> settings,
-        IReadOnlyList<StudioDevice?> cameras, bool highQuality)
+        IReadOnlyList<StudioDevice?> cameras, bool highQuality, LivePodcastSpeech? live = null)
     {
         using var enumerator = new MMDeviceEnumerator();
         _clock.Start();
@@ -80,7 +80,7 @@ internal sealed class PodcastCapture
             if (mic.DeviceId == null) continue;
             try
             {
-                var recording = new MicCapture(i, mic, enumerator.GetDevice(mic.DeviceId), store.NewMedia(project, ".wav"), _clock);
+                var recording = new MicCapture(i, mic, enumerator.GetDevice(mic.DeviceId), store.NewMedia(project, ".wav"), _clock, live);
                 try { recording.Start(); }
                 catch { recording.Dispose(); throw; }
                 _mics.Add(recording);
@@ -141,6 +141,7 @@ internal sealed class PodcastCapture
         private readonly Stopwatch _clock;
         private readonly string _path;
         private readonly string _deviceId;
+        private readonly LivePodcastSpeech? _live;
         private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private double _offset = -1;
         private long _bytes;
@@ -153,9 +154,10 @@ internal sealed class PodcastCapture
         public int Slot { get; }
         public string Name { get; }
 
-        public MicCapture(int slot, MicrophoneSlot settings, MMDevice device, string path, Stopwatch clock)
+        public MicCapture(int slot, MicrophoneSlot settings, MMDevice device, string path, Stopwatch clock, LivePodcastSpeech? live)
         {
             _device = device;
+            _live = live;
             _clock = clock;
             _path = path;
             _deviceId = device.ID;
@@ -187,6 +189,7 @@ internal sealed class PodcastCapture
                 peak = Math.Max(peak, Math.Abs((int)BinaryPrimitives.ReadInt16LittleEndian(packet.Buffer.AsSpan(i, 2))));
             _peak = peak / 32768f;
             _writer.Write(packet.Buffer, 0, packet.BytesRecorded);
+            _live?.Add(Slot, Name, packet.Buffer, packet.BytesRecorded, _offset + (double)_bytes / Format.AverageBytesPerSecond);
             _bytes += packet.BytesRecorded;
             // Die WAV-Längenfelder regelmäßig auf Platte schreiben, damit auch ein abgebrochener Take lesbar bleibt.
             if (_bytes / (Format.AverageBytesPerSecond * 5L) != (_bytes - packet.BytesRecorded) / (Format.AverageBytesPerSecond * 5L))

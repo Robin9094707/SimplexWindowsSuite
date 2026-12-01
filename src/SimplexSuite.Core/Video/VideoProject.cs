@@ -127,6 +127,7 @@ public sealed class Clip
 
 public sealed class VideoProject
 {
+    public bool PodcastKaraoke { get; set; }
     public int Width { get; set; } = 1920;
     public int Height { get; set; } = 1080;
     public double Fps { get; set; } = 30;

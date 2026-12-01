@@ -72,10 +72,37 @@ public sealed partial class StudioPage : Page, IDisposable
         };
     }
 
+    private void StudioViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double width = Math.Max(0, Math.Min(1440, e.NewSize.Width - 16));
+        StudioContent.Width = width;
+        bool stacked = width < 890;
+        CameraColumn.Width = stacked ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
+        Grid.SetColumn(CameraCard, stacked ? 0 : 1);
+        Grid.SetRow(CameraCard, stacked ? 1 : 0);
+    }
+
+    internal async Task<string> CheckViewportAsync()
+    {
+        for (int i = 0; i < 30 && StudioViewport.ActualWidth <= 0; i++) await Task.Delay(100);
+        for (int i = 0; i < 20; i++)
+        {
+            await Task.Delay(100);
+            double available = StudioViewport.ActualWidth;
+            var content = StudioContent.TransformToVisual(StudioViewport).TransformPoint(new Windows.Foundation.Point());
+            double expected = Math.Max(0, Math.Min(1440, available - 16));
+            if (available > 0 && Math.Abs(StudioContent.ActualWidth - expected) < 2
+                && content.X >= -1 && content.X + StudioContent.ActualWidth <= available + 1)
+                return $"viewport={available:0}, content={StudioContent.ActualWidth:0}, left={content.X:0}";
+        }
+        throw new InvalidOperationException($"Aufnahmeinhalt passt nicht ins Fenster ({StudioContent.ActualWidth:0}/{StudioViewport.ActualWidth:0}).");
+    }
+
     private void Tick()
     {
         if (_capture is { } take && !_stopping)
         {
+            TickLiveSpeech(take.Elapsed);
             ClockText.Text = TimeFormat.Format(take.Elapsed, false);
             for (int i = 0; i < _rows.Count; i++)
             {
@@ -312,6 +339,7 @@ public sealed partial class StudioPage : Page, IDisposable
         }
         finally { _form = false; }
         UpdateControls();
+        if (!Recording && !_stopping) ShowSavedLiveSpeech();
     }
 
     private void Project_Changed(object sender, SelectionChangedEventArgs e)
@@ -323,6 +351,7 @@ public sealed partial class StudioPage : Page, IDisposable
             _settings.LastProject = Project?.Id;
             SavePreferences();
             UpdateControls();
+            ShowSavedLiveSpeech();
         }
         catch (Exception ex) { Ui.Error("Podcast öffnen", ex); RefreshProjectList(); }
     }
@@ -337,6 +366,7 @@ public sealed partial class StudioPage : Page, IDisposable
         _settings.LastProject = created.Id;
         SavePreferences();
         RefreshProjectList();
+        ShowSavedLiveSpeech();
         return true;
     }
 
@@ -405,6 +435,10 @@ public sealed partial class StudioPage : Page, IDisposable
             if (!recording) { row.Meter.Value = 0; row.State.Text = ""; }
         }
         RenameButton.IsEnabled = DeleteButton.IsEnabled = EditorButton.IsEnabled = Project != null && !recording && !busy;
+        SpeechSettings.IsEnabled = Project != null && !recording && !busy;
+        ProjectDetails.Text = Project is { } project
+            ? $"{project.Host}  ·  {TimeFormat.Format(project.Timeline.Duration, false)}  ·  {project.Timeline.Tracks.Sum(t => t.Clips.Count)} Clips  ·  Bearbeitet {project.Modified.ToLocalTime():dd.MM.yyyy HH:mm}"
+            : "Wähle eine Folge oder lege eine neue an.";
         RecordButton.IsEnabled = !busy;
         RecordLabel.Text = recording ? "Aufnahme stoppen" : Project?.Timeline.Duration > 0 ? "Aufnahme fortsetzen" : "Aufnahme starten";
         if (!recording && !busy)
@@ -439,9 +473,18 @@ public sealed partial class StudioPage : Page, IDisposable
             _soundEvents.Clear();
             _takeSounds.Clear();
             var take = new PodcastCapture();
-            PodcastCapture.KeepAwake(true);
-            try { take.Start(Store, Project.Id, _settings.ActiveHost.Mics, selected, _settings.HighQuality); }
-            catch { PodcastCapture.KeepAwake(false); throw; }
+            BeginLiveSpeech(Project);
+            try
+            {
+                PodcastCapture.KeepAwake(true);
+                take.Start(Store, Project.Id, _settings.ActiveHost.Mics, selected, _settings.HighQuality, _liveSpeech);
+            }
+            catch
+            {
+                PodcastCapture.KeepAwake(false);
+                await StopLiveSpeechAsync(complete: false);
+                throw;
+            }
             _capture = take;
             UpdateControls();
             StatusText.Text = take.Errors.Count == 0
@@ -498,6 +541,10 @@ public sealed partial class StudioPage : Page, IDisposable
                 }
                 catch (Exception ex) { App.MainWindow?.ShowError("Mikrofone entkoppeln", ex.Message); }
             }
+            await StopLiveSpeechAsync(complete: true);
+            if (_liveLines.Count > 0) project.LastLiveTranscript = LiveTranscriptText();
+            Store.Save(project);
+            if (project.FinalLocalTranscript && mics.Count > 0) await TranscribeFinalTakeAsync(project, mics);
             RefreshProjectList();
             if (take.Errors.Count > 0) App.MainWindow?.ShowError("Aufnahme mit Gerätehinweisen gespeichert", string.Join(" · ", take.Errors));
             else Ui.Success("Aufnahme gespeichert", $"{captures.Count} Aufnahmespuren im Projekt „{project.Name}“.");
@@ -506,11 +553,13 @@ public sealed partial class StudioPage : Page, IDisposable
         catch (Exception ex) { Ui.Error("Aufnahme speichern", ex); return false; }
         finally
         {
+            await StopLiveSpeechAsync(complete: false);
             _stopping = false;
             _capture = null;
             PodcastCapture.KeepAwake(false);
             WorkBar.Visibility = Visibility.Collapsed;
             UpdateControls();
+            ShowSavedLiveSpeech();
             RefreshMicrophones();
         }
     }
@@ -589,7 +638,11 @@ public sealed partial class StudioPage : Page, IDisposable
         }
     }
 
-    private void CancelWork_Click(object sender, RoutedEventArgs e) => _work?.Cancel();
+    private void CancelWork_Click(object sender, RoutedEventArgs e)
+    {
+        _work?.Cancel();
+        _finalSpeech?.Cancel();
+    }
 
     private void BuildSounds()
     {
@@ -634,6 +687,7 @@ public sealed partial class StudioPage : Page, IDisposable
                 var choice = await Ui.ShowDialogAsync(dialog);
                 if (choice == ContentDialogResult.Secondary)
                 {
+                    if (!await Ui.ConfirmAsync("Sound-Zuweisung entfernen?", $"„{old.Name}“ wird vom Soundboard entfernt.", "Entfernen")) return;
                     _settings.Sounds.Remove(old);
                     SavePreferences();
                     BuildSounds();

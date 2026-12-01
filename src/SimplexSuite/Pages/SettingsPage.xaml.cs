@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using SimplexSuite.Core.Common;
 using SimplexSuite.Core.Media;
 using SimplexSuite.Core.Transcription;
+using SimplexSuite.Services;
 
 namespace SimplexSuite.Pages;
 
@@ -29,6 +30,7 @@ public sealed partial class SettingsPage : Page
         AboutExpander.Description = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
         DataFolderCard.Description = AppPaths.DataRoot;
         BuildModels();
+        RefreshCloudKey();
         _loading = false;
     }
 
@@ -50,7 +52,7 @@ public sealed partial class SettingsPage : Page
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             if (_downloads.ContainsKey(m.FileName))
             {
-                var bar = new ProgressBar { Width = 160, Tag = m.FileName, VerticalAlignment = VerticalAlignment.Center };
+                var bar = new ProgressBar { Width = 134, Tag = m.FileName, VerticalAlignment = VerticalAlignment.Center, IsIndeterminate = true };
                 var cancel = new Button { Content = "Abbrechen" };
                 cancel.Click += (_, _) => { if (_downloads.TryGetValue(m.FileName, out var c)) c.Cancel(); };
                 panel.Children.Add(bar);
@@ -60,7 +62,12 @@ public sealed partial class SettingsPage : Page
             {
                 panel.Children.Add(new TextBlock { Text = "Installiert", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.ThemeBrush("SystemFillColorSuccessBrush") });
                 var del = new Button { Content = "Entfernen" };
-                del.Click += (_, _) => { WhisperModels.Delete(m); BuildModels(); };
+                del.Click += async (_, _) =>
+                {
+                    if (!await Ui.ConfirmAsync("Sprachmodell entfernen?", $"„{m.DisplayName}“ wird gelöscht. Gespeicherte Transkripte bleiben erhalten.", "Entfernen")) return;
+                    try { WhisperModels.Delete(m); BuildModels(); }
+                    catch (Exception ex) { Ui.Error("Sprachmodell entfernen", ex); }
+                };
                 panel.Children.Add(del);
             }
             else
@@ -86,12 +93,18 @@ public sealed partial class SettingsPage : Page
         var cts = new CancellationTokenSource();
         _downloads[m.FileName] = cts;
         BuildModels();
-        var progress = new Progress<double>(v =>
+        var progress = new Progress<ModelDownload>(v =>
         {
             foreach (var card in ModelsExpander.Items.OfType<SettingsCard>())
                 if (card.Content is StackPanel sp)
                     foreach (var bar in sp.Children.OfType<ProgressBar>())
-                        if ((bar.Tag as string) == m.FileName) bar.Value = v * 100;
+                        if ((bar.Tag as string) == m.FileName)
+                        {
+                            bar.IsIndeterminate = !v.TotalBytes.HasValue;
+                            if (v.TotalBytes is > 0) bar.Value = Math.Clamp(v.ReceivedBytes * 100d / v.TotalBytes.Value, 0, 100);
+                            string total = v.TotalBytes.HasValue ? $" von {v.TotalBytes.Value / 1e6:0.0} MB" : "";
+                            card.Description = $"{v.ReceivedBytes / 1e6:0.0} MB{total} · {v.BytesPerSecond / 1e6:0.00} MB/s";
+                        }
         });
         try
         {
@@ -107,6 +120,7 @@ public sealed partial class SettingsPage : Page
         finally
         {
             _downloads.Remove(m.FileName);
+            cts.Dispose();
             BuildModels();
         }
     }
@@ -168,6 +182,27 @@ public sealed partial class SettingsPage : Page
         if (file == null) return;
         FfmpegBox.Text = Path.GetDirectoryName(file) ?? "";
         FfmpegBox_LostFocus(sender, e);
+    }
+
+    private void RefreshCloudKey()
+    {
+        CloudKeyState.Text = OpenAiKey.Exists ? "Schlüssel im Windows-Benutzerkonto gespeichert" : "Kein Schlüssel gespeichert";
+        CloudKeyDelete.IsEnabled = OpenAiKey.Exists;
+    }
+
+    private async void CloudKeyEdit_Click(object sender, RoutedEventArgs e)
+    {
+        var key = await Ui.InputAsync("OpenAI API-Schlüssel", "Neuen Schlüssel einfügen", password: true);
+        if (string.IsNullOrWhiteSpace(key)) return;
+        try { OpenAiKey.Save(key.Trim()); RefreshCloudKey(); }
+        catch (Exception ex) { Ui.Error("API-Schlüssel speichern", ex); }
+    }
+
+    private async void CloudKeyDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await Ui.ConfirmAsync("API-Schlüssel löschen?", "OpenAI steht danach erst mit einem neuen Schlüssel wieder zur Verfügung.", "Löschen")) return;
+        try { OpenAiKey.Delete(); RefreshCloudKey(); }
+        catch (Exception ex) { Ui.Error("API-Schlüssel löschen", ex); }
     }
 
     private async void Update_Click(object sender, RoutedEventArgs e)

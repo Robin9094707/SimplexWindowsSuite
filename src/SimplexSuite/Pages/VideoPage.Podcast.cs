@@ -14,8 +14,8 @@ public sealed partial class VideoPage
     private async void CutRange_Click(object sender, RoutedEventArgs e)
     {
         if (_podcast == null || _project.Duration <= 0 || Busy) return;
-        var start = new TextBox { Header = "Von (mm:ss,mmm)", Text = TimeFormat.Format(Math.Max(0, Timeline.Playhead)) };
-        var end = new TextBox { Header = "Bis (mm:ss,mmm)", Text = TimeFormat.Format(Math.Min(_project.Duration, Timeline.Playhead + 2)) };
+        var start = new TextBox { Header = "Von (mm:ss,mmm)", Text = TimeFormat.Format(Timeline.Range?.Start ?? Math.Max(0, Timeline.Playhead)) };
+        var end = new TextBox { Header = "Bis (mm:ss,mmm)", Text = TimeFormat.Format(Timeline.Range?.End ?? Math.Min(_project.Duration, Timeline.Playhead + 2)) };
         var fade = new NumberBox { Header = "Weicher Übergang in Millisekunden", Value = 35, Minimum = 0, Maximum = 500, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         var dialog = new ContentDialog
         {
@@ -29,13 +29,7 @@ public sealed partial class VideoPage
             if (!TimeFormat.TryParse(start.Text, out double from) || !TimeFormat.TryParse(end.Text, out double to) ||
                 !double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to <= from || to > _project.Duration + 0.001)
                 throw new ArgumentException("Gib einen Zeitraum innerhalb der Folge an.");
-            PushUndo();
-            _podcast.CutRange(from, Math.Min(to, _project.Duration), Math.Clamp(double.IsFinite(fade.Value) ? fade.Value : 35, 0, 500) / 1000);
-            Timeline.Select(null);
-            Timeline.Playhead = from;
-            Timeline.Rebuild();
-            MarkDirty();
-            RequestFrame();
+            ApplyRangeCut(from, Math.Min(to, _project.Duration), Math.Clamp(double.IsFinite(fade.Value) ? fade.Value : 35, 0, 500) / 1000);
         }
         catch (Exception ex) { Ui.Error("Bereich schneiden", ex); }
     }
@@ -157,7 +151,11 @@ public sealed partial class VideoPage
             }
             complete = true;
         });
-        if (complete) await ViewTranscriptAsync(selected);
+        if (complete)
+        {
+            SetOverview(true);
+            RefreshTranscriptPane();
+        }
     }
 
     private async Task ViewTranscriptAsync(Track? selected)

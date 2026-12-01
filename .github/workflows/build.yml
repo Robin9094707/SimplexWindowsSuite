@@ -31,7 +31,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.0.$env:GITHUB_RUN_NUMBER" }
+          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.1.$env:GITHUB_RUN_NUMBER" }
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Ungültige Versionsnummer: $v" }
           "value=$v" >> $env:GITHUB_OUTPUT
 
@@ -92,13 +92,18 @@ jobs:
           $check = Start-Process $exe -ArgumentList "--portable-check" -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Entpacken der Portable-EXE fehlgeschlagen: $($check.ExitCode)" }
           $portablePath = Join-Path $env:LOCALAPPDATA "LassMalQuatschen/Portable"
-          $studio = (Get-ChildItem $portablePath -Recurse -Filter "SimplexSuite.exe" | Select-Object -First 1).FullName
+          $studio = (Get-ChildItem $portablePath -Recurse -Filter "LassMalQuatschenPodcast.exe" | Select-Object -First 1).FullName
+          $env:PODCAST_LAYOUT_REPORT = Join-Path $env:RUNNER_TEMP "layout-report.txt"
           $process = Start-Process $studio -PassThru
           try {
             Start-Sleep -Seconds 12
             $process.Refresh()
             if ($process.HasExited) { throw "Die Studio-App ist beendet: $($process.ExitCode)" }
             if ($process.MainWindowHandle -eq 0) { throw "Die Studio-App hat kein Hauptfenster geöffnet" }
+            if (-not (Test-Path $env:PODCAST_LAYOUT_REPORT)) { throw "Fensterlayout wurde nicht geprüft" }
+            $layout = Get-Content $env:PODCAST_LAYOUT_REPORT -Raw
+            Write-Host $layout
+            if (-not $layout.StartsWith("OK ")) { throw "Fensterlayout-Test fehlgeschlagen" }
             $log = "$env:LOCALAPPDATA/SimplexSuite/error.log"
             if (Test-Path $log) { Get-Content $log; throw "Die App hat einen Startfehler protokolliert" }
           } finally {
@@ -127,7 +132,7 @@ jobs:
         with:
           tag_name: v${{ needs.portable.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: Lass mal quatschen · ${{ needs.portable.outputs.version }}
+          name: Lass mal quatschen Podcast · ${{ needs.portable.outputs.version }}
           files: artifacts/*
           fail_on_unmatched_files: true
           generate_release_notes: true

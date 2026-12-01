@@ -22,7 +22,7 @@
             <TextBlock x:Name="ProjectNameText" VerticalAlignment="Bottom" Margin="0,0,0,4" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Neues Projekt" />
         </StackPanel>
 
-        <CommandBar x:Name="EditorCommands" Grid.Row="1" HorizontalAlignment="Left" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+        <CommandBar x:Name="EditorCommands" Grid.Row="1" HorizontalAlignment="Stretch" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
             <AppBarButton Label="Importieren" Click="Import_Click" ToolTipService.ToolTip="Videos, Audio und Bilder importieren (Strg+I)">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8B5;" /></AppBarButton.Icon>
             </AppBarButton>
@@ -93,12 +93,12 @@
         <Grid x:Name="EditingControls" Grid.Row="2" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="MediaColumn" Width="260" />
-                <ColumnDefinition Width="*" MinWidth="240" />
+                <ColumnDefinition Width="*" />
                 <ColumnDefinition x:Name="InspectorColumn" Width="360" />
             </Grid.ColumnDefinitions>
 
             <!-- Medien -->
-            <Border Style="{StaticResource CardBorderStyle}" Padding="0">
+            <Border x:Name="MediaCard" Style="{StaticResource CardBorderStyle}" Padding="0">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -164,10 +164,38 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <TextBlock x:Name="InspectorTitle" Text="Eigenschaften" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="14,12,8,6" />
-                    <ScrollViewer Grid.Row="1" Padding="10,0,10,10">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Padding="8,8,8,5">
+                        <Button Content="Podcast-Übersicht" Click="ShowOverview_Click" />
+                        <Button Content="Clip" Click="ShowInspector_Click" />
+                    </StackPanel>
+                    <ScrollViewer x:Name="InspectorScroll" Grid.Row="1" Visibility="Collapsed" Padding="10,0,10,10">
+                        <StackPanel>
+                        <TextBlock x:Name="InspectorTitle" Text="Eigenschaften" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="4,4,0,8" />
                         <StackPanel x:Name="InspectorHost" Spacing="4" />
+                        </StackPanel>
                     </ScrollViewer>
+                    <Grid x:Name="TranscriptPane" Grid.Row="1" Padding="10,0,10,8" RowSpacing="5">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <Button Content="Zusammenfassung" Click="Summary_Click" />
+                            <CheckBox x:Name="CaptionsBox" Content="Video-Untertitel" Click="Captions_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="TranscriptHint" Grid.Row="1" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <ListView x:Name="TranscriptList" Grid.Row="2" SelectionChanged="TranscriptLine_Changed" />
+                        <StackPanel Grid.Row="3" Spacing="4">
+                            <RichTextBlock x:Name="TranscriptWords" TextWrapping="Wrap" />
+                            <Grid ColumnSpacing="5">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Button x:Name="CutWordsButton" Content="Wörter schneiden" Click="CutWords_Click" IsEnabled="False" />
+                                <TextBlock x:Name="WordSelectionText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
@@ -176,10 +204,11 @@
         <Grid Grid.Row="3">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBlock Text="Timeline" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                <TextBlock Text="Ziehen = verschieben · Ränder = trimmen · Strg+Mausrad = Zoom · S = teilen" VerticalAlignment="Center"
+                <TextBlock x:Name="RangeHint" Text="Umschalt + ziehen: Bereich" VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+                <Button Click="FocusClip_Click" Content="Clip-Zoom" ToolTipService.ToolTip="Ausgewählten Clip vergrößern" />
                 <Button Click="TlZoomOut_Click" ToolTipService.ToolTip="Verkleinern"><FontIcon Glyph="&#xE71F;" FontSize="12" /></Button>
                 <Button Click="TlZoomIn_Click" ToolTipService.ToolTip="Vergrößern"><FontIcon Glyph="&#xE8A3;" FontSize="12" /></Button>
                 <Button Click="TlFit_Click" ToolTipService.ToolTip="Alles anzeigen"><FontIcon Glyph="&#xE9A6;" FontSize="12" /></Button>

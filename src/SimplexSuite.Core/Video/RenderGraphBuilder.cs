@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using SimplexSuite.Core.Common;
 using SimplexSuite.Core.Media;
+using SimplexSuite.Core.Podcast;
 
 namespace SimplexSuite.Core.Video;
 
@@ -139,7 +140,9 @@ public static class RenderGraphBuilder
 
         if (r.IncludeVideo)
         {
-            fc.Add($"[{baseLabel}]format=yuv420p[vout]");
+            if (p.PodcastKaraoke && PodcastCaptions.WriteAss(Path.Combine(g.WorkDir, "podcast.ass"), p, r0, r1))
+                fc.Add($"[{baseLabel}]ass=podcast.ass,format=yuv420p[vout]");
+            else fc.Add($"[{baseLabel}]format=yuv420p[vout]");
             g.VideoLabel = "vout";
         }
         if (r.IncludeAudio)
@@ -523,7 +526,7 @@ public static class RenderGraphBuilder
 
     public static async Task<string> RenderPreviewAsync(VideoProject p, double from, double length, double scale, IProgress<double>? progress, CancellationToken ct)
     {
-        bool video = p.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0);
+        bool video = p.PodcastKaraoke || p.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0);
         var g = Build(p, new RenderRequest { RangeStart = from, RangeEnd = from + length, ScaleFactor = scale, IncludeVideo = video });
         var output = Path.Combine(g.WorkDir, video ? "preview.mp4" : "preview.wav");
         try

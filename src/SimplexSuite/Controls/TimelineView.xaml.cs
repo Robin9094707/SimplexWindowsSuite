@@ -23,7 +23,10 @@ public sealed partial class TimelineView : UserControl
     private double _playhead;
     private Guid? _selected;
 
-    private enum DragMode { None, Move, TrimLeft, TrimRight, Playhead }
+    private enum DragMode { None, Move, TrimLeft, TrimRight, Playhead, Range }
+    private double _rangeAnchor;
+    public (double Start, double End)? Range { get; private set; }
+    public event EventHandler? RangeChanged;
     private DragMode _drag;
     private Clip? _dragClip;
     private Track? _dragTrack;
@@ -49,13 +52,13 @@ public sealed partial class TimelineView : UserControl
     public VideoProject? Project
     {
         get => _project;
-        set { _project = value; _selected = null; Rebuild(); }
+        set { _project = value; _selected = null; Range = null; Rebuild(); }
     }
 
     public double PixelsPerSecond
     {
         get => _pps;
-        set { _pps = Math.Clamp(value, 2, 800); Rebuild(); }
+        set { _pps = Math.Clamp(value, 0.15, 1600); Rebuild(); }
     }
 
     public Clip? SelectedClip => _selected.HasValue ? _project?.FindClip(_selected.Value)?.Clip : null;
@@ -86,7 +89,33 @@ public sealed partial class TimelineView : UserControl
     {
         if (_project == null) return;
         double d = Math.Max(10, _project.Duration);
-        PixelsPerSecond = Math.Max(2, (MainScroll.ActualWidth - 40) / d);
+        PixelsPerSecond = Math.Max(0.15, (MainScroll.ActualWidth - 40) / d);
+        MainScroll.ChangeView(0, null, null, true);
+    }
+
+    public void FocusSelection()
+    {
+        if (SelectedClip is not { } clip) return;
+        double span = Math.Max(0.3, clip.Duration * 1.6);
+        PixelsPerSecond = Math.Max(20, MainScroll.ViewportWidth / span);
+        MainScroll.UpdateLayout();
+        MainScroll.ChangeView(Math.Max(0, (clip.Start + clip.Duration / 2) * _pps - MainScroll.ViewportWidth / 2), null, null, true);
+    }
+
+    public void ClearRange()
+    {
+        Range = null;
+        UpdateRangeMarker();
+        RangeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpdateRangeMarker()
+    {
+        RangeMarker.Visibility = Range.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        if (Range is not { } range) return;
+        Canvas.SetLeft(RangeMarker, range.Start * _pps);
+        RangeMarker.Width = Math.Max(1, (range.End - range.Start) * _pps);
+        RangeMarker.Height = Surface.Height;
     }
 
     private static double TrackHeight(Track t) => t.Kind switch { TrackKind.Text => 40, TrackKind.Audio => 54, _ => 64 };
@@ -147,12 +176,13 @@ public sealed partial class TimelineView : UserControl
             foreach (var clip in track.Clips) ClipLayer.Children.Add(BuildClip(track, clip, top, h));
         }
         UpdatePlayhead();
+        UpdateRangeMarker();
     }
 
     private void BuildRuler(double duration)
     {
-        double[] steps = { 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600 };
-        double step = steps.FirstOrDefault(s => s * _pps >= 80, 600);
+        double[] steps = { 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600 };
+        double step = Math.Max(steps.FirstOrDefault(s => s * _pps >= 80, 600), duration / 1200);
         var fg = Ui.ThemeBrush("TextFillColorSecondaryBrush");
         var tick = Ui.ThemeBrush("ControlStrongStrokeColorDefaultBrush");
         for (double t = 0; t <= duration; t += step)
@@ -161,7 +191,7 @@ public sealed partial class TimelineView : UserControl
             var r = new Rectangle { Width = 1, Height = 10, Fill = tick };
             Canvas.SetLeft(r, x); Canvas.SetTop(r, RulerHeight - 10);
             RulerLayer.Children.Add(r);
-            var tb = new TextBlock { Text = TimeFormat.Format(t, false), FontSize = 11, Foreground = fg };
+            var tb = new TextBlock { Text = TimeFormat.Format(t, step < 1), FontSize = 11, Foreground = fg };
             Canvas.SetLeft(tb, x + 4); Canvas.SetTop(tb, 3);
             RulerLayer.Children.Add(tb);
             for (int k = 1; k < 4; k++)
@@ -341,6 +371,7 @@ public sealed partial class TimelineView : UserControl
     private void Clip_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (_project == null || sender is not Border b || b.Tag is not Guid id) return;
+        if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift)) return;
         var found = _project.FindClip(id);
         if (found == null) return;
         Focus(FocusState.Pointer);
@@ -369,8 +400,11 @@ public sealed partial class TimelineView : UserControl
         if (e.Handled) return;
         Focus(FocusState.Pointer);
         var pos = e.GetCurrentPoint(Surface).Position;
-        _drag = DragMode.Playhead;
+        _drag = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ? DragMode.Range : DragMode.Playhead;
+        ClearRange();
+        _rangeAnchor = Math.Clamp(pos.X / _pps, 0, _project?.Duration ?? 0);
         Surface.CapturePointer(e.Pointer);
+        if (_drag == DragMode.Range) return;
         if (pos.Y > RulerHeight) Select(null);
         SetPlayheadFromX(pos.X);
     }
@@ -413,6 +447,14 @@ public sealed partial class TimelineView : UserControl
         if (_drag == DragMode.None) return;
         var pos = e.GetCurrentPoint(Surface).Position;
         if (_drag == DragMode.Playhead) { SetPlayheadFromX(pos.X); return; }
+        if (_drag == DragMode.Range)
+        {
+            double at = Math.Clamp(pos.X / _pps, 0, _project?.Duration ?? 0);
+            Range = (Math.Min(at, _rangeAnchor), Math.Max(at, _rangeAnchor));
+            UpdateRangeMarker();
+            RangeChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
         if (_dragClip == null || _dragElement == null || _project == null) return;
         double dx = pos.X - _dragStartX;
         if (!_dragMoved && Math.Abs(dx) < 3 && Math.Abs(pos.Y - _dragStartY) < 3) return;
@@ -433,7 +475,7 @@ public sealed partial class TimelineView : UserControl
                 _dragClip.Start = start;
                 // Spurwechsel
                 int ti = TrackAt(pos.Y);
-                if (ti >= 0 && Compatible(_project.Tracks[ti], media, _dragTrack!)) _dropTrack = _project.Tracks[ti];
+                if (ti >= 0 && !_project.Tracks[ti].Locked && Compatible(_project.Tracks[ti], media, _dragTrack!)) _dropTrack = _project.Tracks[ti];
                 Canvas.SetTop(_dragElement, TrackTop(_project.Tracks.IndexOf(_dropTrack!)) + 3);
                 break;
             }
@@ -441,7 +483,7 @@ public sealed partial class TimelineView : UserControl
             {
                 double start = Snap(_origStart + dt, out snapped);
                 double minStart = media != null && media.Kind != MediaKind.Image ? _origStart - _origIn / _dragClip.Speed : 0;
-                start = Math.Clamp(start, Math.Max(0, minStart), _origStart + _origDuration - 0.1);
+                start = Math.Clamp(start, Math.Max(0, minStart), _origStart + _origDuration - Math.Min(0.015, _origDuration));
                 double delta = start - _origStart;
                 _dragClip.Start = start;
                 _dragClip.In = Math.Max(0, _origIn + delta * _dragClip.Speed);
@@ -452,7 +494,7 @@ public sealed partial class TimelineView : UserControl
             {
                 double end = Snap(_origStart + _origDuration + dt, out snapped);
                 double maxDur = maxSrc == double.MaxValue ? double.MaxValue : (maxSrc - _dragClip.In) / _dragClip.Speed;
-                _dragClip.Duration = Math.Clamp(end - _origStart, 0.1, maxDur);
+                _dragClip.Duration = Math.Clamp(end - _origStart, Math.Min(0.015, Math.Max(0, maxDur)), Math.Max(0, maxDur));
                 break;
             }
         }
@@ -481,11 +523,14 @@ public sealed partial class TimelineView : UserControl
 
     private void Surface_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        Surface.ReleasePointerCaptures();
-        SnapLine.Visibility = Visibility.Collapsed;
         var mode = _drag;
         _drag = DragMode.None;
-        if (mode is DragMode.None or DragMode.Playhead) return;
+        SnapLine.Visibility = Visibility.Collapsed;
+        if (mode is DragMode.None or DragMode.Playhead or DragMode.Range)
+        {
+            Surface.ReleasePointerCaptures();
+            return;
+        }
         if (_dragMoved && _dragClip != null && _project != null)
         {
             if (_dropTrack != null && _dropTrack != _dragTrack)
@@ -493,44 +538,28 @@ public sealed partial class TimelineView : UserControl
                 _dragTrack!.Clips.Remove(_dragClip);
                 _dropTrack.Clips.Add(_dragClip);
             }
-            ResolveOverlaps(_dropTrack ?? _dragTrack!, _dragClip);
             foreach (var t in _project.Tracks) t.Clips.Sort((a, b) => a.Start.CompareTo(b.Start));
             Rebuild();
             Edited?.Invoke(this, EventArgs.Empty);
         }
         _dragClip = null;
         _dragElement = null;
+        Surface.ReleasePointerCaptures();
     }
 
-    /// <summary>Überlappungen auf derselben Spur werden durch Kürzen/Verschieben der anderen Clips aufgelöst (Überschreiben).</summary>
-    private static void ResolveOverlaps(Track track, Clip moved)
+    private void Surface_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        foreach (var c in track.Clips.ToList())
+        if (_dragClip is { } clip && _drag != DragMode.None && _dragMoved)
         {
-            if (c == moved) continue;
-            if (c.End <= moved.Start + 1e-6 || c.Start >= moved.End - 1e-6) continue;
-            if (c.Start >= moved.Start && c.End <= moved.End) { track.Clips.Remove(c); continue; }
-            if (c.Start < moved.Start && c.End > moved.End)
-            {
-                // Clip wird geteilt
-                var right = c.CloneWithNewId();
-                double cut = moved.End - c.Start;
-                right.Start = moved.End;
-                right.In = c.In + cut * c.Speed;
-                right.Duration = c.Duration - cut;
-                c.Duration = moved.Start - c.Start;
-                track.Clips.Add(right);
-                continue;
-            }
-            if (c.Start < moved.Start) c.Duration = moved.Start - c.Start;
-            else
-            {
-                double cut = moved.End - c.Start;
-                c.Start = moved.End;
-                c.In += cut * c.Speed;
-                c.Duration -= cut;
-            }
+            clip.Start = _origStart;
+            clip.In = _origIn;
+            clip.Duration = _origDuration;
+            Rebuild();
         }
+        _drag = DragMode.None;
+        _dragClip = null;
+        _dragElement = null;
+        SnapLine.Visibility = Visibility.Collapsed;
     }
 
     private void Surface_PointerWheelChanged(object sender, PointerRoutedEventArgs e)

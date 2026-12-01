@@ -50,8 +50,15 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     {
         InitializeComponent();
         Timeline.Project = _project;
-        Timeline.SelectionChanged += (_, _) => BuildInspector();
-        Timeline.PlayheadChanged += (_, t) => { StopPlayback(); UpdateTime(); RequestFrame(); };
+        Timeline.SelectionChanged += (_, _) =>
+        {
+            BuildInspector();
+            if (Timeline.SelectedClip != null) SetOverview(false);
+        };
+        Timeline.RangeChanged += (_, _) => RangeHint.Text = Timeline.Range is { } range
+            ? $"{TimeFormat.Format(range.Start)} – {TimeFormat.Format(range.End)}"
+            : "Umschalt + ziehen: Bereich";
+        Timeline.PlayheadChanged += (_, t) => { StopPlayback(); UpdateTime(); FollowTranscript(t); RequestFrame(); };
         Timeline.EditStarting += (_, _) => PushUndo();
         Timeline.Edited += (_, _) => { MarkDirty(); BuildInspector(); RequestFrame(); };
         Timeline.MediaDropped += (_, d) => AddMediaToTimeline(d.MediaId, d.Time, d.Track);
@@ -61,9 +68,10 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         Loaded += (_, _) => { BuildInspector(); UpdateTime(); };
         SizeChanged += (_, e) =>
         {
-            bool narrow = e.NewSize.Width < 1150;
-            MediaColumn.Width = new GridLength(narrow ? 190 : 260);
-            InspectorColumn.Width = new GridLength(narrow ? 290 : 360);
+            bool showMedia = e.NewSize.Width >= 1070;
+            MediaCard.Visibility = showMedia ? Visibility.Visible : Visibility.Collapsed;
+            MediaColumn.Width = new GridLength(showMedia ? (e.NewSize.Width < 1250 ? 188 : 235) : 0);
+            InspectorColumn.Width = new GridLength(Math.Clamp(e.NewSize.Width * 0.39, 282, 470));
         };
         UpdateUndoUi();
     }
@@ -144,6 +152,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         StopPlayback();
         FlushManagedProject();
         UpdateTime();
+        RefreshTranscriptPane();
         StatusText.Text = $"{_project.Width}×{_project.Height} · {_project.Fps:0.##} fps · {_project.Tracks.Sum(t => t.Clips.Count)} Clips · Länge {TimeFormat.Format(_project.Duration)}";
     }
 
@@ -388,10 +397,12 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         MarkDirty();
     }
 
-    private void RemoveEmptyTracks_Click(object sender, RoutedEventArgs e)
+    private async void RemoveEmptyTracks_Click(object sender, RoutedEventArgs e)
     {
+        int count = _project.Tracks.Count(t => t.Clips.Count == 0 && !t.Locked);
+        if (count == 0 || !await Ui.ConfirmAsync("Leere Spuren löschen?", $"{count} leere Spuren werden aus dem Projekt entfernt.", "Löschen")) return;
         PushUndo();
-        _project.Tracks.RemoveAll(t => t.Clips.Count == 0);
+        _project.Tracks.RemoveAll(t => t.Clips.Count == 0 && !t.Locked);
         Timeline.Rebuild();
         MarkDirty();
     }
@@ -432,13 +443,20 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         MarkDirty();
     }
 
-    private void DeleteClip_Click(object sender, RoutedEventArgs e) => DeleteSelected(false);
+    private async void DeleteClip_Click(object sender, RoutedEventArgs e) => await DeleteSelectedAsync(false);
 
-    private void DeleteSelected(bool ripple)
+    private async Task DeleteSelectedAsync(bool ripple)
     {
+        if (Timeline.Range is { } range && range.End - range.Start > 0.015)
+        {
+            await ConfirmCutAsync(range.Start, range.End, "Markierten Zeitraum entfernen?");
+            return;
+        }
         var clip = Timeline.SelectedClip;
         var track = Timeline.SelectedTrack;
-        if (clip == null || track == null) return;
+        if (clip == null || track == null || track.Locked) return;
+        if (!await Ui.ConfirmAsync("Clip löschen?", ripple ? $"„{clip.Name}“ löschen und die Lücke auf dieser Spur schließen?" :
+            $"„{clip.Name}“ aus der Timeline entfernen?", "Löschen")) return;
         PushUndo();
         track.Clips.Remove(clip);
         if (ripple)
@@ -497,7 +515,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         if (_playing || _disposed || !IsLoaded) return;
         _frameCts?.Cancel();
         var cts = _frameCts = new CancellationTokenSource();
-        if (_project.Duration <= 0 || !_project.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0))
+        if (_project.Duration <= 0 || (!_project.PodcastKaraoke && !_project.Tracks.Any(t => t.Kind != TrackKind.Audio && !t.Hidden && t.Clips.Count > 0)))
         {
             PreviewImage.Source = null;
             PreviewHint.Visibility = Visibility.Visible;
@@ -600,6 +618,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         Timeline.Playhead = _playStart + pos;
         Timeline.EnsurePlayheadVisible();
         UpdateTime();
+        FollowTranscript(Timeline.Playhead);
         if (pos >= _playLength - 0.05 || session.PlaybackState == MediaPlaybackState.Paused && pos > 0.2)
         {
             // Nächsten Abschnitt rendern, falls noch Material folgt
@@ -658,6 +677,8 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         Timeline.Project = _project;
         Timeline.Playhead = 0;
         ProjectNameText.Text = project.Name;
+        SetOverview(true);
+        RefreshTranscriptPane();
         Timeline.ZoomToFit();
         RebuildMediaList();
         BuildInspector();
@@ -708,7 +729,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
             case VirtualKey.Space: _ = TogglePlayAsync(); break;
             case VirtualKey.S when !ctrl: SplitAtPlayhead(); break;
             case VirtualKey.S when ctrl: SaveProject_Click(this, new RoutedEventArgs()); break;
-            case VirtualKey.Delete: DeleteSelected(shift); break;
+            case VirtualKey.Delete: _ = DeleteSelectedAsync(shift); break;
             case VirtualKey.Z when ctrl: Undo(); break;
             case VirtualKey.Y when ctrl: Redo(); break;
             case VirtualKey.D when ctrl: Duplicate_Click(this, new RoutedEventArgs()); break;

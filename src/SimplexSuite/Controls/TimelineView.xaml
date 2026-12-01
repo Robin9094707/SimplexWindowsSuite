@@ -19,10 +19,11 @@
                       ViewChanged="MainScroll_ViewChanged">
             <Canvas x:Name="Surface" Background="Transparent" AllowDrop="True"
                     PointerPressed="Surface_PointerPressed" PointerMoved="Surface_PointerMoved" PointerReleased="Surface_PointerReleased"
-                    PointerWheelChanged="Surface_PointerWheelChanged" DragOver="Surface_DragOver" Drop="Surface_Drop">
+                    PointerCaptureLost="Surface_PointerCaptureLost" PointerWheelChanged="Surface_PointerWheelChanged" DragOver="Surface_DragOver" Drop="Surface_Drop">
                 <Canvas x:Name="RulerLayer" />
                 <Canvas x:Name="TrackLayer" />
                 <Canvas x:Name="ClipLayer" />
+                <Rectangle x:Name="RangeMarker" Fill="#4087B6FF" Visibility="Collapsed" IsHitTestVisible="False" />
                 <Rectangle x:Name="SnapLine" Width="1" Visibility="Collapsed" Fill="{ThemeResource SystemFillColorCautionBrush}" IsHitTestVisible="False" />
                 <Grid x:Name="PlayheadMarker" IsHitTestVisible="False">
                     <Rectangle Width="2" Fill="{ThemeResource SystemFillColorCriticalBrush}" HorizontalAlignment="Left" />

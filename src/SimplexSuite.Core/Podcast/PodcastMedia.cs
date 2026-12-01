@@ -143,7 +143,7 @@ public static class PodcastMedia
                 transcript.Words.Add(copied);
             }
             lines.AddRange(transcript.BuildLines().Select(l =>
-                new SpeakerLine(l.Start, l.End, clip.SpeakerOverride ?? media.Speaker ?? track.Name, l.Text, track.Id)));
+                new SpeakerLine(l.Start, l.End, clip.SpeakerOverride ?? media.Speaker ?? track.Name, l.Text, track.Id) { Words = l.Words.ToArray() }));
         }
         return lines.OrderBy(l => l.Start).ThenBy(l => l.Speaker, StringComparer.CurrentCulture).ToArray();
     }
@@ -162,10 +162,11 @@ public static class PodcastMedia
 
 public sealed record SpeakerLine(double Start, double End, string Speaker, string Text, Guid TrackId)
 {
+    public IReadOnlyList<TranscriptWord> Words { get; init; } = Array.Empty<TranscriptWord>();
     public string Display => $"[{TimeFormat.Format(Start, false)}] {Speaker}: {Text}";
 }
 
-internal sealed class SegmentedWhisper : IAsyncDisposable
+public sealed class SegmentedWhisper : IAsyncDisposable
 {
     private readonly TranscriptionOptions _options;
     private readonly Whisper.net.WhisperFactory _factory;
@@ -191,6 +192,11 @@ internal sealed class SegmentedWhisper : IAsyncDisposable
     public async Task<Transcript> ProcessAsync(string wav, CancellationToken ct)
     {
         using var stream = File.OpenRead(wav);
+        return await ProcessAsync(stream, ct).ConfigureAwait(false);
+    }
+
+    public async Task<Transcript> ProcessAsync(Stream stream, CancellationToken ct)
+    {
         var transcript = new Transcript { Language = _options.Language };
         await foreach (var segment in _processor.ProcessAsync(stream, ct).ConfigureAwait(false))
         {

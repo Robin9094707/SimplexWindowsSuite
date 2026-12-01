@@ -164,7 +164,7 @@ public sealed partial class VideoPage
         var split = new Button { Content = "Teilen" };
         split.Click += (_, _) => SplitAtPlayhead();
         var del = new Button { Content = "Löschen" };
-        del.Click += (_, _) => DeleteSelected(false);
+        del.Click += async (_, _) => await DeleteSelectedAsync(false);
         actions.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { split, del } };
         InspectorHost.Children.Add(actions);
     }

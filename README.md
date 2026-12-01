@@ -1,10 +1,10 @@
-# Lass mal quatschen
+# Lass mal quatschen Podcast
 
 Das Podcast-Studio für die Lebenshilfe Duisburg. Windows 10 (ab 1809) und Windows 11, x64.
 
 ## Start
 
-Unter [Releases](https://github.com/Robin9094707/SimplexWindowsSuite/releases) die Datei `LassMalQuatschen-Portable-…-x64.exe` herunterladen und öffnen. Die EXE entpackt beim ersten Start ihre Laufzeit in das Benutzerverzeichnis. Administratorrechte sind nicht erforderlich. Alternativ die ZIP entpacken und darin `SimplexSuite.exe` öffnen.
+Unter [Releases](https://github.com/Robin9094707/SimplexWindowsSuite/releases) die Datei `LassMalQuatschen-Portable-…-x64.exe` herunterladen und öffnen. Die EXE entpackt beim ersten Start ihre Laufzeit in das Benutzerverzeichnis. Administratorrechte sind nicht erforderlich. Alternativ die ZIP entpacken und darin `LassMalQuatschenPodcast.exe` öffnen.
 
 Entwicklungsstände baut [GitHub Actions](https://github.com/Robin9094707/SimplexWindowsSuite/actions). Unter einem erfolgreichen Lauf liegt das Artefakt **LassMalQuatschen-Windows-x64**. **Einstellungen → Nach Updates suchen** prüft veröffentlichte Releases. Öffne eine neue EXE nach dem Schließen des laufenden Studios.
 
@@ -40,3 +40,18 @@ Der Windows-Workflow baut die App inklusive .NET, Windows App SDK, FFmpeg und Wh
 dotnet test tests/SimplexSuite.Core.Tests -c Release
 dotnet publish src/SimplexSuite/SimplexSuite.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true
 ```
+
+
+## Präzisionsschnitt und Wort-Untertitel
+
+Wähle einen Clip und klicke **Clip-Zoom**. Ziehe die Ränder zum Kürzen oder nutze die genauen Werte im Clip-Inspektor. Halte die Umschalttaste und ziehe über die Timeline, um einen Bereich zu markieren. **Bereich schneiden** öffnet die genaue Zeit und die Blendenlänge. **Entf** fragt vor dem Entfernen nach. Beim Ziehen dürfen sich Clips überlappen, damit keine bestehenden Takes verschwinden.
+
+In **Schnitt & Export → Podcast-Übersicht** folgt die Wortmarkierung dem Abspielkopf. Wähle eine Zeile und dann ein Wort aus. Umschalt + Klick erweitert die Auswahl auf weitere Wörter. **Wörter schneiden** entfernt nach Bestätigung denselben Zeitraum auf allen Spuren. **Video-Untertitel** blendet beim Abspielen und beim Videoexport den Satz ein und hebt das gesprochene Wort farbig hervor. Dafür wird ein lokales Transkript mit Wort-Zeitmarken verwendet.
+
+## Live-Transkript und optionale OpenAI-Verbindung
+
+Unter **Aufnahme → Transkription & OpenAI für dieses Projekt** lässt sich ein lokales Live-Transkript mit Tiny oder Base oder OpenAI-Live auswählen. Beide zeigen Ergebnisse abschnittsweise, die genaue lokale Transkription kann nach dem Speichern der Aufnahme automatisch starten. Die Auswahl gilt pro Folge. Die lokale Erkennung und die Soundaufnahme laufen auf dem PC. Wenn Live im Rückstand ist, kann die Vorschau Abschnitte auslassen, die in der gespeicherten Aufnahme für das finale Transkript erhalten bleiben.
+
+Für OpenAI den Schlüssel unter **Einstellungen** hinterlegen und die Folge freigeben. Windows DPAPI verschlüsselt den Schlüssel für das aktuelle Benutzerkonto. Der Live-Modus sendet nur in ausdrücklich dafür eingestellten Folgen kurze Audioabschnitte pro Mikrofon an `gpt-4o-mini-transcribe`. GPT-6 Luna erstellt vorläufige oder abschließende Markdown-Zusammenfassungen aus dem Transkript mit Sprecherbezeichnungen und Zeitmarken. Beim optionalen automatischen Zwischenstand ist der Abstand ungefähr drei Minuten. API-Nutzung wird separat abgerechnet.
+
+Einzelne Whisper-Modelle lassen sich in den Einstellungen entfernen und erneut laden. Heruntergeladene MB und MB/s stehen neben dem Fortschrittsbalken. Projekt- und Transkriptdateien bleiben beim Update am bisherigen Speicherort.

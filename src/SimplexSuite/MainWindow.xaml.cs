@@ -50,6 +50,23 @@ public sealed partial class MainWindow : Window
         Closed += OnClosed;
     }
 
+    internal async Task CheckStudioLayoutAsync(string report)
+    {
+        try
+        {
+            if (AppWindow.Presenter is not OverlappedPresenter presenter)
+                throw new InvalidOperationException("Das Fenster hat keinen Desktop-Presenter.");
+            presenter.Maximize();
+            string maximized = await Studio.CheckViewportAsync();
+            presenter.Restore();
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(920, 740));
+            await Task.Delay(350);
+            string restored = await Studio.CheckViewportAsync();
+            File.WriteAllText(report, $"OK Maximiert: {maximized}; Fenster: {restored}");
+        }
+        catch (Exception ex) { File.WriteAllText(report, ex.ToString()); }
+    }
+
     private StudioPage Studio => (StudioPage)_pages["studio"];
     private bool _canClose;
 

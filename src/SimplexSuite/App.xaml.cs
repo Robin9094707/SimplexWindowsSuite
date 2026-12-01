@@ -21,6 +21,8 @@ public partial class App : Application
         if (!firstInstance) { Exit(); return; }
         MainWindow = new MainWindow();
         MainWindow.Activate();
+        if (Environment.GetEnvironmentVariable("PODCAST_LAYOUT_REPORT") is { Length: > 0 } report)
+            _ = MainWindow.CheckStudioLayoutAsync(report);
         var args2 = Environment.GetCommandLineArgs().Skip(1).ToList();
         var page = args2.FirstOrDefault(a => a.StartsWith("--page=", StringComparison.OrdinalIgnoreCase));
         if (page != null) MainWindow.Navigate(page[7..].ToLowerInvariant());

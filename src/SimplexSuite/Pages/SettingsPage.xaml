@@ -59,13 +59,24 @@
                     <Button Content="Durchsuchen" Click="BrowseFfmpeg_Click" />
                 </StackPanel>
             </toolkit:SettingsCard>
+            <TextBlock Text="OpenAI (optional)" Style="{StaticResource SectionHeaderStyle}" />
+            <toolkit:SettingsCard Header="API-Schlüssel" Description="Nur Folgen mit aktivierter OpenAI-Option können diese Verbindung verwenden.">
+                <StackPanel Spacing="6">
+                    <TextBlock x:Name="CloudKeyState" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Content="Hinterlegen / ändern" Click="CloudKeyEdit_Click" />
+                        <Button x:Name="CloudKeyDelete" Content="Löschen" Click="CloudKeyDelete_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </toolkit:SettingsCard>
+
             <TextBlock Text="Updates" Style="{StaticResource SectionHeaderStyle}" />
             <toolkit:SettingsCard Header="Portable Version" Description="Neue Version von GitHub abrufen. Projekte und Profile bleiben erhalten.">
                 <Button x:Name="UpdateButton" Content="Nach Updates suchen" Click="Update_Click" />
             </toolkit:SettingsCard>
 
             <TextBlock Text="Info" Style="{StaticResource SectionHeaderStyle}" />
-            <toolkit:SettingsExpander Header="Lass mal quatschen" x:Name="AboutExpander">
+            <toolkit:SettingsExpander Header="Lass mal quatschen Podcast" x:Name="AboutExpander">
                 <toolkit:SettingsExpander.HeaderIcon><BitmapIcon UriSource="ms-appx:///Assets/AppIcon.png" ShowAsMonochrome="False" /></toolkit:SettingsExpander.HeaderIcon>
                 <toolkit:SettingsExpander.Items>
                     <toolkit:SettingsCard HorizontalContentAlignment="Left" ContentAlignment="Left">

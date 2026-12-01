@@ -11,6 +11,12 @@ public sealed class PodcastProject
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Host { get; set; } = "";
+    public string LiveTranscriptMode { get; set; } = "off";
+    public bool FinalLocalTranscript { get; set; }
+    public bool CloudEnabled { get; set; }
+    public bool AutoLiveSummary { get; set; }
+    public string? SummaryMarkdown { get; set; }
+    public string? LastLiveTranscript { get; set; }
     public DateTimeOffset Modified { get; set; }
     public VideoProject Timeline { get; set; } = new() { Width = 1280, Height = 720 };
 

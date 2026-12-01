@@ -16,7 +16,7 @@ internal static class Program
             var version = Assembly.GetExecutingAssembly().GetName().Version!;
             string id = $"{version.ToString(3)}-{Assembly.GetExecutingAssembly().ManifestModule.ModuleVersionId:N}";
             var target = Path.Combine(root, id);
-            var app = Path.Combine(target, "SimplexSuite.exe");
+            var app = Path.Combine(target, "LassMalQuatschenPodcast.exe");
             using var gate = new Mutex(false, $"Local\\PodcastPortable-{id}");
             try { gate.WaitOne(); } catch (AbandonedMutexException) { }
             try
@@ -31,7 +31,7 @@ internal static class Program
                             ?? throw new InvalidDataException("Die Portable-Datei enthält kein Programmpaket.");
                         using var zip = new ZipArchive(data, ZipArchiveMode.Read);
                         zip.ExtractToDirectory(staging);
-                        if (!File.Exists(Path.Combine(staging, "SimplexSuite.exe")) ||
+                        if (!File.Exists(Path.Combine(staging, "LassMalQuatschenPodcast.exe")) ||
                             !File.Exists(Path.Combine(staging, "ffmpeg", "ffmpeg.exe")))
                             throw new InvalidDataException("Das Programmpaket ist unvollständig.");
                         Directory.Move(staging, target);
@@ -49,7 +49,7 @@ internal static class Program
         catch (Exception e)
         {
             if (args is not ["--portable-check"])
-                MessageBox(0, e.Message, "Lass mal quatschen", 0x10);
+                MessageBox(0, e.Message, "Lass mal quatschen Podcast", 0x10);
             return 1;
         }
     }
