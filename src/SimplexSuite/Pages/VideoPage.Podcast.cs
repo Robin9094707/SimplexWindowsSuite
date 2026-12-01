@@ -102,10 +102,17 @@ public sealed partial class VideoPage
             ItemsSource = new[] { "Alle Sprachspuren" }.Concat(candidates.Select(t => t.Name)).ToArray(),
             SelectedIndex = Timeline.SelectedTrack?.PodcastKey != "sounds" ? Array.IndexOf(candidates, Timeline.SelectedTrack) + 1 : 0,
         };
+        var method = new ComboBox
+        {
+            Header = "Transkriptionsdienst", HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = _podcast?.CloudEnabled == true ? new[] { "Lokales Whisper", PodcastOpenAi.FileModel(_podcast.CloudTranscriptionModel).Label } : new[] { "Lokales Whisper" },
+            SelectedIndex = _podcast?.CloudEnabled == true && _podcast.EffectiveFinalProvider == "cloud" ? 1 : 0,
+        };
         var dialog = new ContentDialog
         {
             Title = "Podcast-Transkript",
-            Content = filter, PrimaryButtonText = "Lokal transkribieren", SecondaryButtonText = "Anzeigen",
+            Content = new StackPanel { Spacing = 8, Children = { filter, method } },
+            PrimaryButtonText = "Transkribieren", SecondaryButtonText = "Anzeigen",
             CloseButtonText = "Abbrechen",
         };
         var answer = await Ui.ShowDialogAsync(dialog);
@@ -113,9 +120,18 @@ public sealed partial class VideoPage
         var selected = filter.SelectedIndex > 0 ? candidates[filter.SelectedIndex - 1] : null;
         if (answer == ContentDialogResult.Secondary) { await ViewTranscriptAsync(selected); return; }
 
+        bool cloud = method.SelectedIndex == 1;
+        string? key = null;
+        string cloudModel = PodcastOpenAi.FileModel(_podcast?.CloudTranscriptionModel ?? "").Id;
+        if (cloud)
+        {
+            if (!await Ui.ConfirmAsync("Audiospur an OpenAI senden?", "Die gewählten Audiodateien werden nach Sprachspuren getrennt verarbeitet. Abrechnung pro gesendeter Audiospur.", "Senden")) return;
+            try { key = OpenAiKey.Require(); }
+            catch (Exception ex) { Ui.Error("OpenAI", ex); return; }
+        }
         var settings = AppSettings.Current;
         var model = WhisperModels.Find(settings.WhisperModel);
-        if (model?.IsInstalled != true)
+        if (!cloud && model?.IsInstalled != true)
         {
             model = WhisperModels.Installed.FirstOrDefault();
             if (model == null)
@@ -133,7 +149,7 @@ public sealed partial class VideoPage
         if (sources.Length == 0) { await Ui.InfoAsync("Transkript", "Für diese Auswahl gibt es keine lesbare Audiodatei."); return; }
         var options = new TranscriptionOptions
         {
-            ModelPath = model.LocalPath, Language = settings.WhisperLanguage,
+            ModelPath = model?.LocalPath ?? "", Language = settings.WhisperLanguage,
             Threads = Math.Clamp(settings.WhisperThreads, 1, 6), Verbatim = settings.WhisperVerbatim,
         };
         bool complete = false;
@@ -146,7 +162,10 @@ public sealed partial class VideoPage
                 var input = useIsolation && media.IsolatedPath is { } isolated && File.Exists(isolated) ? isolated : media.Path;
                 int finished = i;
                 var step = new Progress<double>(value => progress.Report((finished + value) / sources.Length));
-                media.PodcastTranscript = await Task.Run(() => PodcastMedia.TranscribeAsync(input, media.Duration, options, step, ct), ct);
+                media.PodcastTranscript = cloud
+                    ? await PodcastOpenAi.TranscribeRecordingAsync(key!, cloudModel, input, media.Duration, options.Language, step, ct)
+                    : await Task.Run(() => PodcastMedia.TranscribeAsync(input, media.Duration, options, step, ct), ct);
+                media.TranscriptUsesSegments = cloud && cloudModel != "whisper-1";
                 if (!FlushManagedProject()) throw new IOException("Das Transkript konnte nicht im Projekt gespeichert werden.");
             }
             complete = true;

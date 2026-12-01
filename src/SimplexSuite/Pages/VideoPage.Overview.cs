@@ -18,6 +18,7 @@ public sealed partial class VideoPage
     private readonly List<Hyperlink> _wordLinks = new();
     private SpeakerLine? _shownLine;
     private TranscriptWord? _anchorWord;
+    private SpeakerLine? _selectedWordsLine;
     private (double Start, double End)? _wordSpan;
     private bool _syncOverview;
     private int _activeWord = -1;
@@ -42,11 +43,14 @@ public sealed partial class VideoPage
         _syncOverview = false;
         CaptionsBox.IsChecked = _project.PodcastKaraoke;
         TranscriptHint.Text = _overviewLines.Count == 0
-            ? "Erstelle über „Transkript“ ein lokales Transkript."
-            : "Wort anklicken. Umschalt + Klick erweitert die Auswahl.";
+            ? "Erstelle über „Transkript“ ein Transkript für diese Folge."
+            : _overviewLines.Any(l => l.SegmentTiming)
+                ? "Abschnitte anklicken. Genaue Wortauswahl benötigt Wortzeitmarken."
+                : "Wort anklicken. Umschalt + Klick erweitert die Auswahl.";
         _anchorWord = null;
         _wordSpan = null;
-        CutWordsButton.IsEnabled = false;
+        CutWordsButton.IsEnabled = ReplaceSpeechButton.IsEnabled = false;
+        _selectedWordsLine = null;
         WordSelectionText.Text = "";
         ShowWords(null);
         FollowTranscript(Timeline.Playhead);
@@ -54,16 +58,26 @@ public sealed partial class VideoPage
 
     private void FollowTranscript(double time)
     {
-        if (TranscriptPane.Visibility != Visibility.Visible || _overviewLines.Count == 0) return;
+        if (TranscriptPane.Visibility != Visibility.Visible) return;
+        if (_overviewLines.Count == 0)
+        {
+            NowSpeaking.Text = "";
+            return;
+        }
         int low = 0, high = _overviewLines.Count;
         while (low < high)
         {
             int mid = low + (high - low) / 2;
             if (_overviewLines[mid].Start <= time) low = mid + 1; else high = mid;
         }
-        if (low == 0) return;
+        if (low == 0)
+        {
+            NowSpeaking.Text = "Sprechpause";
+            return;
+        }
         int index = low - 1;
         var line = _overviewLines[index];
+        NowSpeaking.Text = time <= line.End ? $"Gerade spricht: {line.Speaker}" : "Sprechpause";
         if (!ReferenceEquals(line, _shownLine))
         {
             _syncOverview = true;
@@ -106,10 +120,11 @@ public sealed partial class VideoPage
             {
                 if (Busy) return;
                 bool extend = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
-                if (!extend || _anchorWord == null) _anchorWord = word;
+                if (!extend || _anchorWord == null || _selectedWordsLine != line) _anchorWord = word;
+                _selectedWordsLine = line;
                 _wordSpan = (Math.Min(word.Start, _anchorWord.Start), Math.Max(word.End, _anchorWord.End));
                 WordSelectionText.Text = $"{TimeFormat.Format(_wordSpan.Value.Start)} – {TimeFormat.Format(_wordSpan.Value.End)}";
-                CutWordsButton.IsEnabled = true;
+                CutWordsButton.IsEnabled = ReplaceSpeechButton.IsEnabled = true;
                 SeekTo(word.Start);
             };
             paragraph.Inlines.Add(link);
@@ -190,17 +205,13 @@ public sealed partial class VideoPage
             Title = "Podcast-Zusammenfassung",
             Content = new ScrollViewer { Content = formatted, MaxHeight = 440 },
             PrimaryButtonText = project.CloudEnabled ? "Mit OpenAI aktualisieren" : "",
-            SecondaryButtonText = project.SummaryMarkdown != null ? "Zusammenfassung löschen" : "",
+            SecondaryButtonText = project.SummaryMarkdown != null ? "Exportieren" : "",
             CloseButtonText = "Schließen",
         };
         var answer = await Ui.ShowDialogAsync(preview);
         if (answer == ContentDialogResult.Secondary)
         {
-            if (await Ui.ConfirmAsync("Zusammenfassung löschen?", "Der gespeicherte Text wird aus dem Projekt entfernt.", "Löschen"))
-            {
-                project.SummaryMarkdown = null;
-                FlushManagedProject();
-            }
+            await ExportSummaryAsync(project);
             return;
         }
         if (answer != ContentDialogResult.Primary) return;
@@ -219,4 +230,68 @@ public sealed partial class VideoPage
                 Content = new ScrollViewer { Content = FormattedSummary(project.SummaryMarkdown), MaxHeight = 480 }, CloseButtonText = "Schließen" });
         });
     }
+    private async Task ExportSummaryAsync(PodcastProject project)
+    {
+        if (project.SummaryMarkdown == null) return;
+        try
+        {
+            var path = await Ui.PickSaveFileAsync(FileSafeName(project.Name) + "-Zusammenfassung", ("Text", ".txt"), ("Markdown", ".md"));
+            if (path == null) return;
+            var content = Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase)
+                ? System.Text.RegularExpressions.Regex.Replace(project.SummaryMarkdown, @"(?m)^#{1,6}\s+|\*\*|__", "")
+                : project.SummaryMarkdown;
+            await File.WriteAllTextAsync(path, content);
+            Ui.Success("Zusammenfassung exportiert", Path.GetFileName(path));
+        }
+        catch (Exception ex) { Ui.Error("Zusammenfassung exportieren", ex); }
+    }
+
+    private async void ExportProtocol_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy || _podcast is not { } episode) return;
+        if (_overviewLines.Count == 0) { await Ui.InfoAsync("Protokoll", "Für diese Folge ist noch kein Transkript vorhanden."); return; }
+        var filters = new List<(string Name, string? Speaker, Guid? Track)> { ("Komplette Folge", null, null) };
+        filters.AddRange(_overviewLines.Select(x => x.Speaker).Distinct().Order().Select(name => ($"Sprecher · {name}", (string?)name, (Guid?)null)));
+        filters.AddRange(_project.Tracks.Where(t => _overviewLines.Any(l => l.TrackId == t.Id))
+            .Select(t => ($"Spur / Mikrofon · {t.Name}", (string?)null, (Guid?)t.Id)));
+        var select = new ComboBox { Header = "Exportbereich", ItemsSource = filters.Select(f => f.Name).ToArray(), SelectedIndex = 0 };
+        var summary = new CheckBox { Content = "Zusammenfassung anhängen", IsChecked = episode.SummaryMarkdown != null,
+            IsEnabled = episode.SummaryMarkdown != null };
+        select.SelectionChanged += (_, _) => summary.IsEnabled = select.SelectedIndex == 0 && episode.SummaryMarkdown != null;
+        if (await Ui.ShowDialogAsync(new ContentDialog
+        {
+            Title = "Podcast-Protokoll exportieren",
+            Content = new StackPanel { Spacing = 8, Children = { select, summary } },
+            PrimaryButtonText = "Datei speichern …", CloseButtonText = "Abbrechen",
+        }) != ContentDialogResult.Primary) return;
+        try
+        {
+            var filter = filters[select.SelectedIndex];
+            var path = await Ui.PickSaveFileAsync(FileSafeName(episode.Name) + "-Protokoll", ("Text", ".txt"), ("Markdown", ".md"));
+            if (path == null) return;
+            bool markdown = Path.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase);
+            var contents = new System.Text.StringBuilder();
+            contents.AppendLine((markdown ? "# " : "") + episode.Name).AppendLine(filter.Name).AppendLine();
+            foreach (var line in _overviewLines.Where(l => (filter.Track == null || l.TrackId == filter.Track) &&
+                (filter.Speaker == null || l.Speaker == filter.Speaker)))
+                contents.AppendLine(line.Display).AppendLine();
+            if (summary.IsChecked == true && filter.Speaker == null && filter.Track == null)
+                contents.AppendLine(markdown ? "## Zusammenfassung" : "Zusammenfassung").AppendLine()
+                    .AppendLine(markdown ? episode.SummaryMarkdown : System.Text.RegularExpressions.Regex.Replace(
+                        episode.SummaryMarkdown ?? "", @"(?m)^#{1,6}\s+|\*\*|__", ""));
+            await File.WriteAllTextAsync(path, contents.ToString());
+            Ui.Success("Protokoll exportiert", Path.GetFileName(path));
+        }
+        catch (Exception ex) { Ui.Error("Protokoll exportieren", ex); }
+
+    }
+
+    private async void DeleteSummary_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy || _podcast is not { SummaryMarkdown: not null } episode) return;
+        if (!await Ui.ConfirmAsync("Zusammenfassung löschen?", "Der gespeicherte Text wird aus dem Projekt entfernt.", "Löschen")) return;
+        episode.SummaryMarkdown = null;
+        FlushManagedProject();
+    }
+
 }

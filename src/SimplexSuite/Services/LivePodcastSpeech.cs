@@ -5,9 +5,16 @@ using SimplexSuite.Core.Podcast;
 
 namespace SimplexSuite.Services;
 
-internal sealed record LiveSpeechLine(string Speaker, double At, string Text);
+internal sealed record LiveSpeechLine(string Speaker, double At, string Text, string? PendingId = null, bool IsPending = false);
 
-internal sealed class LivePodcastSpeech : IAsyncDisposable
+internal interface ILivePodcastSpeech : IAsyncDisposable
+{
+    int Dropped { get; }
+    void Add(int slot, string name, byte[] pcm, int count, double at);
+    Task CompleteAsync();
+}
+
+internal sealed class LivePodcastSpeech : ILivePodcastSpeech
 {
     private const int SourceRate = 48000;
     private const int Rate = 16000;
@@ -27,13 +34,13 @@ internal sealed class LivePodcastSpeech : IAsyncDisposable
     private sealed class MicBuffer
     {
         public short[] Active = new short[ChunkSamples];
-        public int Count, Sum, Pending;
+        public int Count, Sum, Pending, QuietSamples;
         public double At, Energy;
         public string Speaker = "";
     }
 
     public LivePodcastSpeech(string? key, TranscriptionOptions? local, string language,
-        IProgress<LiveSpeechLine> lines, IProgress<string> failures)
+        IProgress<LiveSpeechLine> lines, IProgress<string> failures, string cloudModel = PodcastOpenAi.TranscriptionModel)
     {
         _worker = Task.Run(async () =>
         {
@@ -49,7 +56,7 @@ internal sealed class LivePodcastSpeech : IAsyncDisposable
                     wav.Position = 0;
                     string text = model != null
                         ? string.Join(" ", (await model.ProcessAsync(wav, _stop.Token)).Words.Select(w => w.Text))
-                        : await PodcastOpenAi.TranscribeAsync(key!, wav, language, _stop.Token);
+                        : await PodcastOpenAi.TranscribeAsync(key!, wav, language, _stop.Token, cloudModel);
                     if (!string.IsNullOrWhiteSpace(text)) lines.Report(new LiveSpeechLine(chunk.Speaker, chunk.At, text));
                 }
             }
@@ -63,6 +70,7 @@ internal sealed class LivePodcastSpeech : IAsyncDisposable
     public void Add(int slot, string name, byte[] pcm, int count, double at)
     {
         var mic = _mics.GetOrAdd(slot, _ => new MicBuffer { Speaker = name, At = at });
+        double energy = 0;
         for (int i = 0; i + 1 < count; i += 2)
         {
             mic.Sum += BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i, 2));
@@ -71,8 +79,12 @@ internal sealed class LivePodcastSpeech : IAsyncDisposable
             mic.Sum = mic.Pending = 0;
             mic.Active[mic.Count++] = value;
             mic.Energy += (double)value * value;
+            energy += (double)value * value;
             if (mic.Count == ChunkSamples) Queue(mic);
         }
+        int samples = count / 6;
+        if (samples > 0) mic.QuietSamples = Math.Sqrt(energy / samples) < 220 ? mic.QuietSamples + samples : 0;
+        if (mic.QuietSamples >= Rate * 0.65 && mic.Count >= Rate) Queue(mic);
     }
 
     private void Queue(MicBuffer mic)
@@ -82,7 +94,7 @@ internal sealed class LivePodcastSpeech : IAsyncDisposable
             Interlocked.Increment(ref _dropped);
         mic.Active = new short[ChunkSamples];
         mic.At += (double)mic.Count / Rate;
-        mic.Count = 0;
+        mic.Count = mic.QuietSamples = 0;
         mic.Energy = 0;
     }
 

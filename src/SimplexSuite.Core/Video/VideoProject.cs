@@ -22,6 +22,7 @@ public sealed class MediaItem
     public string? Speaker { get; set; }
     public Guid? SessionId { get; set; }
     public string? IsolatedPath { get; set; }
+    public bool TranscriptUsesSegments { get; set; }
     public Transcript? PodcastTranscript { get; set; }
     [JsonIgnore] public string? ThumbnailPath { get; set; }
     [JsonIgnore] public float[]? Peaks { get; set; }   // 50 pro Sekunde

@@ -59,6 +59,7 @@
                 <AppBarButton Label="Sound am Abspielkopf einfügen" Click="InsertSound_Click" />
                 <AppBarButton Label="Sprecher aus einem Clip aufteilen" Click="SeparateSpeakers_Click" />
                 <AppBarButton Label="Spur einzeln exportieren" Click="ExportTrack_Click" />
+                <AppBarButton Label="Zusammenfassung löschen" Click="DeleteSummary_Click" />
                 <AppBarButton Label="Untertitel als Clips erzeugen" Click="Subtitles_Click" />
                 <AppBarButton Label="Projekt speichern" Click="SaveProject_Click">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE74E;" /></AppBarButton.Icon>
@@ -185,7 +186,15 @@
                             <Button Content="Zusammenfassung" Click="Summary_Click" />
                             <CheckBox x:Name="CaptionsBox" Content="Video-Untertitel" Click="Captions_Click" />
                         </StackPanel>
-                        <TextBlock x:Name="TranscriptHint" Grid.Row="1" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel Grid.Row="1" Spacing="4">
+                            <TextBlock x:Name="NowSpeaking" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="TranscriptHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <CommandBar DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+                                <AppBarButton Label="Satz hören" Click="ListenLine_Click" />
+                                <AppBarButton Label="Sprecher hören" Click="ListenSpeaker_Click" />
+                                <AppBarButton Label="Protokoll" Click="ExportProtocol_Click" />
+                            </CommandBar>
+                        </StackPanel>
                         <ListView x:Name="TranscriptList" Grid.Row="2" SelectionChanged="TranscriptLine_Changed" />
                         <StackPanel Grid.Row="3" Spacing="4">
                             <RichTextBlock x:Name="TranscriptWords" TextWrapping="Wrap" />
@@ -194,6 +203,7 @@
                                 <Button x:Name="CutWordsButton" Content="Wörter schneiden" Click="CutWords_Click" IsEnabled="False" />
                                 <TextBlock x:Name="WordSelectionText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             </Grid>
+                            <Button x:Name="ReplaceSpeechButton" Content="Auswahl neu einsprechen" Click="ReplaceSpeech_Click" IsEnabled="False" />
                         </StackPanel>
                     </Grid>
                 </Grid>

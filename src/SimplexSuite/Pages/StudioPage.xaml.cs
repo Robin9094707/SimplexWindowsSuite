@@ -98,6 +98,21 @@ public sealed partial class StudioPage : Page, IDisposable
         throw new InvalidOperationException($"Aufnahmeinhalt passt nicht ins Fenster ({StudioContent.ActualWidth:0}/{StudioViewport.ActualWidth:0}).");
     }
 
+    internal void ApplyStudioAccent()
+    {
+        var brush = Ui.StudioAccentBrush;
+        if (brush == null)
+        {
+            RecordButton.ClearValue(Control.BackgroundProperty);
+            RecordButton.ClearValue(Control.ForegroundProperty);
+        }
+        else
+        {
+            RecordButton.Background = brush;
+            RecordButton.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
+        }
+    }
+
     private void Tick()
     {
         if (_capture is { } take && !_stopping)
@@ -113,6 +128,9 @@ public sealed partial class StudioPage : Page, IDisposable
                 else if (row.Meter.Value >= 98) row.State.Text = "Übersteuert";
                 else row.State.Text = "";
             }
+            var speaking = _rows.Select((row, i) => (row.Name.Text, Peak: take.Peak(i)))
+                .Where(m => m.Peak >= 0.045).OrderByDescending(m => m.Peak).Select(m => m.Text).ToArray();
+            SpeakingNow.Text = speaking.Length == 0 ? "Sprechpause" : "Aktiv: " + string.Join(" · ", speaking);
             if (take.CameraFailed) DevicesText.Text = "Eine Kamera hat die Aufnahme unterbrochen.";
         }
         else if (!Busy && DateTime.UtcNow >= _nextDeviceCheck)
@@ -360,7 +378,11 @@ public sealed partial class StudioPage : Page, IDisposable
     {
         string? name = (await Ui.InputAsync("Neuer Podcast", "Titel der Folge"))?.Trim();
         if (string.IsNullOrEmpty(name)) return false;
-        var created = new PodcastProject { Name = name, Host = _settings.ActiveHost.Name };
+        var created = new PodcastProject
+        {
+            Name = name, Host = _settings.ActiveHost.Name,
+            LiveTranscriptMode = "local", FinalTranscriptProvider = "local",
+        };
         Store.Save(created);
         Project = created;
         _settings.LastProject = created.Id;
@@ -443,6 +465,7 @@ public sealed partial class StudioPage : Page, IDisposable
         RecordLabel.Text = recording ? "Aufnahme stoppen" : Project?.Timeline.Duration > 0 ? "Aufnahme fortsetzen" : "Aufnahme starten";
         if (!recording && !busy)
         {
+            SpeakingNow.Text = "Mikrofonpegel während der Aufnahme";
             ClockText.Text = TimeFormat.Format(Project?.Timeline.Duration ?? 0, false);
             StatusText.Text = Project == null ? "Lege ein Projekt an oder starte direkt mit einer Aufnahme."
                 : Project.Timeline.Duration > 0 ? "Neue Aufnahmen werden am Ende der Folge angehängt." : "Die erste Aufnahme beginnt bei 00:00.";
@@ -477,7 +500,12 @@ public sealed partial class StudioPage : Page, IDisposable
             try
             {
                 PodcastCapture.KeepAwake(true);
-                take.Start(Store, Project.Id, _settings.ActiveHost.Mics, selected, _settings.HighQuality, _liveSpeech);
+                var microphones = _settings.ActiveHost.Mics.Select((mic, i) => new MicrophoneSlot
+                {
+                    Name = mic.Name, DeviceId = mic.DeviceId, Muted = mic.Muted,
+                    ExcludeFromTranscription = Project.ExcludedTranscriptSlots.Contains(i),
+                }).ToArray();
+                take.Start(Store, Project.Id, microphones, selected, _settings.HighQuality, _liveSpeech);
             }
             catch
             {
@@ -544,7 +572,13 @@ public sealed partial class StudioPage : Page, IDisposable
             await StopLiveSpeechAsync(complete: true);
             if (_liveLines.Count > 0) project.LastLiveTranscript = LiveTranscriptText();
             Store.Save(project);
-            if (project.FinalLocalTranscript && mics.Count > 0) await TranscribeFinalTakeAsync(project, mics);
+            if (project.EffectiveFinalProvider != "off" && mics.Count > 0)
+            {
+                var excluded = _settings.ActiveHost.Mics.Where((_, i) => project.ExcludedTranscriptSlots.Contains(i))
+                    .Select(m => "mic:" + m.DeviceId).ToHashSet();
+                var enabled = mics.Where(m => !captures.Any(c => c.Path == m.Media.Path && excluded.Contains(c.Key))).ToArray();
+                if (enabled.Length > 0) await TranscribeFinalTakeAsync(project, enabled);
+            }
             RefreshProjectList();
             if (take.Errors.Count > 0) App.MainWindow?.ShowError("Aufnahme mit Gerätehinweisen gespeichert", string.Join(" · ", take.Errors));
             else Ui.Success("Aufnahme gespeichert", $"{captures.Count} Aufnahmespuren im Projekt „{project.Name}“.");

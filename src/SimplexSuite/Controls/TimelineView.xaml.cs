@@ -27,6 +27,7 @@ public sealed partial class TimelineView : UserControl
     private double _rangeAnchor;
     public (double Start, double End)? Range { get; private set; }
     public event EventHandler? RangeChanged;
+    public Func<Track, Clip, MenuFlyout>? ClipMenu { get; set; }
     private DragMode _drag;
     private Clip? _dragClip;
     private Track? _dragTrack;
@@ -317,6 +318,7 @@ public sealed partial class TimelineView : UserControl
         grid.Children.Add(rightHandle);
         border.Child = grid;
         ApplySelectionVisual(border, clip.Id == _selected);
+        if (ClipMenu != null) border.ContextFlyout = ClipMenu(track, clip);
         border.PointerPressed += Clip_PointerPressed;
         border.PointerMoved += Clip_PointerHover;
         _clipElements[clip.Id] = border;
@@ -372,6 +374,7 @@ public sealed partial class TimelineView : UserControl
     {
         if (_project == null || sender is not Border b || b.Tag is not Guid id) return;
         if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift)) return;
+        if (e.GetCurrentPoint(b).Properties.IsRightButtonPressed) return;
         var found = _project.FindClip(id);
         if (found == null) return;
         Focus(FocusState.Pointer);

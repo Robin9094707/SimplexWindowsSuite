@@ -29,7 +29,17 @@
                 </ComboBox>
             </toolkit:SettingsCard>
 
+            <toolkit:SettingsCard Header="Studio-Farben" Description="Ändert die Akzente der App. Windows behält sein eigenes Design.">
+                <ComboBox x:Name="StudioAccentBox" MinWidth="170" SelectionChanged="StudioAccent_Changed">
+                    <ComboBoxItem Content="Standard" Tag="System" />
+                    <ComboBoxItem Content="Petrol" Tag="Petrol" />
+                    <ComboBoxItem Content="Violett" Tag="Violet" />
+                    <ComboBoxItem Content="Terrakotta" Tag="Terracotta" />
+                </ComboBox>
+            </toolkit:SettingsCard>
+
             <TextBlock Text="Spracherkennung (lokal, offline)" Style="{StaticResource SectionHeaderStyle}" />
+            <StackPanel x:Name="ModelDownloadStatus" Padding="12" Spacing="4" Visibility="Collapsed" />
             <toolkit:SettingsExpander x:Name="ModelsExpander" Header="Whisper-Modelle"
                                       Description="Modelle laufen vollständig auf deinem PC. Für 8 GB RAM empfohlen: Large v3 Turbo (Q5) oder Small."
                                       IsExpanded="True">

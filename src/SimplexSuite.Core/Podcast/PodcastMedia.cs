@@ -142,8 +142,8 @@ public static class PodcastMedia
                 copied.End = clip.Start + (Math.Min(sourceEnd, word.End) - clip.In) / speed;
                 transcript.Words.Add(copied);
             }
-            lines.AddRange(transcript.BuildLines().Select(l =>
-                new SpeakerLine(l.Start, l.End, clip.SpeakerOverride ?? media.Speaker ?? track.Name, l.Text, track.Id) { Words = l.Words.ToArray() }));
+            lines.AddRange(transcript.BuildLines(media.TranscriptUsesSegments ? 1 : 14).Select(l =>
+                new SpeakerLine(l.Start, l.End, clip.SpeakerOverride ?? media.Speaker ?? track.Name, l.Text, track.Id) { Words = l.Words.ToArray(), ClipId = clip.Id, SegmentTiming = media.TranscriptUsesSegments }));
         }
         return lines.OrderBy(l => l.Start).ThenBy(l => l.Speaker, StringComparer.CurrentCulture).ToArray();
     }
@@ -162,6 +162,8 @@ public static class PodcastMedia
 
 public sealed record SpeakerLine(double Start, double End, string Speaker, string Text, Guid TrackId)
 {
+    public Guid ClipId { get; init; }
+    public bool SegmentTiming { get; init; }
     public IReadOnlyList<TranscriptWord> Words { get; init; } = Array.Empty<TranscriptWord>();
     public string Display => $"[{TimeFormat.Format(Start, false)}] {Speaker}: {Text}";
 }

@@ -109,6 +109,12 @@ public sealed partial class MainWindow : Window
         if (_pages.Remove("editor", out var page)) (page as IDisposable)?.Dispose();
     }
 
+    internal void ApplyStudioAccent()
+    {
+        if (_pages.TryGetValue("studio", out var studio) && studio is StudioPage recorder) recorder.ApplyStudioAccent();
+        if (_pages.TryGetValue("editor", out var editor) && editor is VideoPage video) video.ApplyStudioAccent();
+    }
+
     public void ApplyTheme(string theme)
     {
         RootGrid.RequestedTheme = theme switch
@@ -171,6 +177,7 @@ public sealed partial class MainWindow : Window
                 _ => new StudioPage(),
             };
             _pages[tag] = page;
+            ApplyStudioAccent();
         }
         if (page is VideoPage editor) editor.OpenManaged(Studio.Project!, Studio.Store);
         if (!ReferenceEquals(ContentFrame.Content, page)) ContentFrame.Content = page;

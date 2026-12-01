@@ -70,7 +70,7 @@ internal sealed class PodcastCapture
     }
 
     public void Start(PodcastProjects store, Guid project, IReadOnlyList<MicrophoneSlot> settings,
-        IReadOnlyList<StudioDevice?> cameras, bool highQuality, LivePodcastSpeech? live = null)
+        IReadOnlyList<StudioDevice?> cameras, bool highQuality, ILivePodcastSpeech? live = null)
     {
         using var enumerator = new MMDeviceEnumerator();
         _clock.Start();
@@ -141,7 +141,7 @@ internal sealed class PodcastCapture
         private readonly Stopwatch _clock;
         private readonly string _path;
         private readonly string _deviceId;
-        private readonly LivePodcastSpeech? _live;
+        private readonly ILivePodcastSpeech? _live;
         private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private double _offset = -1;
         private long _bytes;
@@ -154,10 +154,10 @@ internal sealed class PodcastCapture
         public int Slot { get; }
         public string Name { get; }
 
-        public MicCapture(int slot, MicrophoneSlot settings, MMDevice device, string path, Stopwatch clock, LivePodcastSpeech? live)
+        public MicCapture(int slot, MicrophoneSlot settings, MMDevice device, string path, Stopwatch clock, ILivePodcastSpeech? live)
         {
             _device = device;
-            _live = live;
+            _live = settings.ExcludeFromTranscription ? null : live;
             _clock = clock;
             _path = path;
             _deviceId = device.ID;

@@ -82,6 +82,7 @@
                             <ComboBox x:Name="ProfileBox" Header="Moderationsprofil" HorizontalAlignment="Stretch" SelectionChanged="Profile_Changed" />
                             <Button x:Name="ProfileButton" Grid.Column="1" VerticalAlignment="Bottom" Content="Neues Profil" Click="Profile_Click" />
                         </Grid>
+                        <TextBlock x:Name="SpeakingNow" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <StackPanel x:Name="MicRows" Spacing="8" />
                         <CheckBox x:Name="ClarityBox" Content="Stimme klarer machen" Click="Options_Changed" />
                         <CheckBox x:Name="BleedBox" Content="Übersprechen zwischen Mikrofonen reduzieren" Click="Options_Changed" />

@@ -55,3 +55,13 @@ Unter **Aufnahme → Transkription & OpenAI für dieses Projekt** lässt sich ei
 Für OpenAI den Schlüssel unter **Einstellungen** hinterlegen und die Folge freigeben. Windows DPAPI verschlüsselt den Schlüssel für das aktuelle Benutzerkonto. Der Live-Modus sendet nur in ausdrücklich dafür eingestellten Folgen kurze Audioabschnitte pro Mikrofon an `gpt-4o-mini-transcribe`. GPT-6 Luna erstellt vorläufige oder abschließende Markdown-Zusammenfassungen aus dem Transkript mit Sprecherbezeichnungen und Zeitmarken. Beim optionalen automatischen Zwischenstand ist der Abstand ungefähr drei Minuten. API-Nutzung wird separat abgerechnet.
 
 Einzelne Whisper-Modelle lassen sich in den Einstellungen entfernen und erneut laden. Heruntergeladene MB und MB/s stehen neben dem Fortschrittsbalken. Projekt- und Transkriptdateien bleiben beim Update am bisherigen Speicherort.
+
+## Neu in 2.2
+
+In der Podcast-Übersicht einzelne Wörter oder eine Zeile auswählen und **Auswahl neu einsprechen**. Wähle das Mikrofon, tippe den neuen Wortlaut, nimm ihn auf und höre ihn vor der Bestätigung an. Der Ersatz wird mit tonhöhenerhaltender Tempoanpassung und kurzen Audioblenden in den ursprünglichen Zeitbereich gesetzt. Die optionale Stimmangleichung verarbeitet EQ, Rauschen und Dynamik lokal. Rechtsklick auf einem Clip öffnet Abhören, Clip-Zoom, Eigenschaften, Neuaufnahme und Löschen.
+
+Die Übersicht bietet **Satz hören**, **Sprecher hören** und **Protokoll**. Protokolle lassen sich für die ganze Folge, eine Person oder eine Spur als TXT oder Markdown speichern. Die Zusammenfassung ist auch separat exportierbar.
+
+Die Optionen pro Folge trennen Live-Vorschau und finales Transkript. Für Live nach Sprechpausen oder die Endfassung stehen lokale Modelle und mehrere OpenAI-Dateimodelle zur Wahl. Beim optionalen OpenAI-Wortstrom ersetzen endgültige Ereignisse die laufenden Entwürfe. Der Preis in den Dropdowns gilt pro gesendeter Audiominute und Mikrofon. Bei Cloud-Dateimodellen ohne genaue Wortzeitmarken erscheinen zeitlich zugeordnete Abschnitte. Wortgenauer Schnitt und Untertitel sind mit einer lokalen Endfassung oder dem auslaufenden Cloud-Modell Whisper verfügbar.
+
+**Einstellungen → Studio-Farben** ändert die Akzente fürs Aufnehmen und Abspielen. Modell-Downloads zeigen ihren Fortschritt auch oberhalb der Modellliste.

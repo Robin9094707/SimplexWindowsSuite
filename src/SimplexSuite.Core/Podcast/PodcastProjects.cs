@@ -13,6 +13,11 @@ public sealed class PodcastProject
     public string Host { get; set; } = "";
     public string LiveTranscriptMode { get; set; } = "off";
     public bool FinalLocalTranscript { get; set; }
+    public string? FinalTranscriptProvider { get; set; }
+    public string CloudTranscriptionModel { get; set; } = "gpt-4o-mini-transcribe";
+    public List<int> ExcludedTranscriptSlots { get; set; } = new();
+    public string CloudStreamingModel { get; set; } = "gpt-live-transcribe";
+    [JsonIgnore] public string EffectiveFinalProvider => FinalTranscriptProvider ?? (FinalLocalTranscript ? "local" : "off");
     public bool CloudEnabled { get; set; }
     public bool AutoLiveSummary { get; set; }
     public string? SummaryMarkdown { get; set; }
@@ -239,6 +244,7 @@ public sealed class MicrophoneSlot
     public string? DeviceId { get; set; }
     public string Name { get; set; } = "";
     public bool Muted { get; set; }
+    public bool ExcludeFromTranscription { get; set; }
 }
 
 public sealed class SoundPad

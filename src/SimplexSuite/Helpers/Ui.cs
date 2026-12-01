@@ -146,6 +146,16 @@ public static class Ui
 
     public static Brush ThemeBrush(string key) => (Brush)Application.Current.Resources[key];
 
+    public static Brush? StudioAccentBrush => AppSettingsColor() is { } hex ? new SolidColorBrush(ParseColor(hex)) : null;
+
+    private static string? AppSettingsColor() => SimplexSuite.Core.Common.AppSettings.Current.StudioAccent switch
+    {
+        "Petrol" => "#086863",
+        "Violet" => "#6640A0",
+        "Terracotta" => "#A04533",
+        _ => null,
+    };
+
     public static Windows.UI.Color AccentColor =>
         Application.Current.Resources.TryGetValue("SystemAccentColor", out var v) && v is Windows.UI.Color c ? c : Windows.UI.Color.FromArgb(255, 0, 120, 212);
 

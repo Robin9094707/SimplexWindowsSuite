@@ -49,6 +49,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     public VideoPage()
     {
         InitializeComponent();
+        Timeline.ClipMenu = CreateClipMenu;
         Timeline.Project = _project;
         Timeline.SelectionChanged += (_, _) =>
         {
@@ -74,6 +75,21 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
             InspectorColumn.Width = new GridLength(Math.Clamp(e.NewSize.Width * 0.39, 282, 470));
         };
         UpdateUndoUi();
+    }
+
+    internal void ApplyStudioAccent()
+    {
+        var brush = Ui.StudioAccentBrush;
+        if (brush == null)
+        {
+            PlayButton.ClearValue(Control.BackgroundProperty);
+            PlayButton.ClearValue(Control.ForegroundProperty);
+        }
+        else
+        {
+            PlayButton.Background = brush;
+            PlayButton.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
+        }
     }
 
     public bool HasUnsavedChanges => _dirty;
@@ -569,12 +585,19 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
 
     private async void Play_Click(object sender, RoutedEventArgs e) => await TogglePlayAsync();
 
+    private (double End, Guid? Track, Guid? Clip)? _listen;
+
     private async Task TogglePlayAsync()
     {
         if (_playing) { StopPlayback(); RequestFrame(); return; }
-        if (_project.Duration <= 0) return;
         double from = Timeline.Playhead >= _project.Duration - 0.05 ? 0 : Timeline.Playhead;
-        double length = Math.Min(30, _project.Duration - from);
+        await PlayPreviewAsync(from);
+    }
+
+    private async Task PlayPreviewAsync(double from)
+    {
+        double length = Math.Min(30, (_listen?.End ?? _project.Duration) - from);
+        if (length <= 0.015) return;
         _playing = true;
         PlayIcon.Glyph = "";
         PreviewRing.IsActive = true;
@@ -585,6 +608,20 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         try
         {
             var snapshot = _project.DeepClone();
+            if (_listen?.Track != null || _listenSpeaker != null)
+            {
+                foreach (var track in snapshot.Tracks)
+                {
+                    track.Muted = _listen?.Track is Guid id && track.Id != id;
+                    if (!track.Muted)
+                        foreach (var clip in track.Clips)
+                        {
+                            if (_listen?.Clip is Guid clipId) clip.MuteAudio = clip.Id != clipId;
+                            if (_listenSpeaker != null)
+                                clip.MuteAudio |= (clip.SpeakerOverride ?? snapshot.FindMedia(clip.MediaId)?.Speaker ?? track.Name) != _listenSpeaker;
+                        }
+                }
+            }
             var scale = Math.Min(PreviewScale, 540.0 / Math.Max(1, _project.Height));
             var file = await Task.Run(() => RenderGraphBuilder.RenderPreviewAsync(snapshot, from, length, scale, null, token), token);
             if (!_playing || token.IsCancellationRequested) { DeletePreview(file); return; }
@@ -623,11 +660,15 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         {
             // Nächsten Abschnitt rendern, falls noch Material folgt
             double next = _playStart + _playLength;
+            var listen = _listen;
+            var speaker = _listenSpeaker;
             StopPlayback();
-            if (next < _project.Duration - 0.1)
+            if (next < (listen?.End ?? _project.Duration) - 0.02)
             {
+                _listen = listen;
+                _listenSpeaker = speaker;
                 Timeline.Playhead = next;
-                _ = TogglePlayAsync();
+                _ = PlayPreviewAsync(next);
             }
             else RequestFrame();
         }
@@ -635,6 +676,8 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
 
     private void StopPlayback()
     {
+        _listen = null;
+        _listenSpeaker = null;
         _playCts?.Cancel();
         _playTimer.Stop();
         if (_mediaPlayer != null)

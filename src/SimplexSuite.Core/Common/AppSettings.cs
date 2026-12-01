@@ -5,6 +5,7 @@ namespace SimplexSuite.Core.Common;
 
 public sealed class AppSettings
 {
+    public string StudioAccent { get; set; } = "System";
     public string Theme { get; set; } = "System";           // System | Light | Dark
     public string Backdrop { get; set; } = "Mica";          // Mica | MicaAlt | Acrylic | None
     public string? FfmpegPath { get; set; }

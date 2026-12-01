@@ -15,12 +15,14 @@ public sealed partial class SettingsPage : Page
 {
     private bool _loading = true;
     private readonly Dictionary<string, CancellationTokenSource> _downloads = new();
+    private readonly Dictionary<string, (ProgressBar Bar, TextBlock Text)> _downloadRows = new();
 
     public SettingsPage()
     {
         InitializeComponent();
         var s = AppSettings.Current;
         Select(ThemeBox, s.Theme);
+        Select(StudioAccentBox, s.StudioAccent);
         Select(BackdropBox, s.Backdrop);
         foreach (var (code, name) in WhisperModels.Languages) LanguageBox.Items.Add(new ComboBoxItem { Content = name, Tag = code });
         Select(LanguageBox, s.WhisperLanguage);
@@ -92,9 +94,28 @@ public sealed partial class SettingsPage : Page
     {
         var cts = new CancellationTokenSource();
         _downloads[m.FileName] = cts;
+        var meter = new ProgressBar { IsIndeterminate = true };
+        var label = new TextBlock { Text = $"{m.DisplayName} · Download wird vorbereitet …", TextWrapping = TextWrapping.Wrap };
+        var row = new StackPanel { Spacing = 5, Children = { label, meter } };
+        ModelDownloadStatus.Children.Add(row);
+        ModelDownloadStatus.Visibility = Visibility.Visible;
+        _downloadRows[m.FileName] = (meter, label);
         BuildModels();
         var progress = new Progress<ModelDownload>(v =>
         {
+            if (_downloadRows.TryGetValue(m.FileName, out var current))
+            {
+                current.Bar.IsIndeterminate = !v.TotalBytes.HasValue;
+                string detail = "";
+                if (v.TotalBytes is > 0)
+                {
+                    current.Bar.Value = Math.Clamp(v.ReceivedBytes * 100d / v.TotalBytes.Value, 0, 100);
+                    detail = $" / {v.TotalBytes.Value / 1e6:0.0} MB · {current.Bar.Value:0}%";
+                    if (v.BytesPerSecond > 1)
+                        detail += $" · ca. {TimeSpan.FromSeconds(Math.Clamp((v.TotalBytes.Value - v.ReceivedBytes) / v.BytesPerSecond, 0, 360000)):g}";
+                }
+                current.Text.Text = $"{m.DisplayName} · {v.ReceivedBytes / 1e6:0.0} MB{detail} · {v.BytesPerSecond / 1e6:0.00} MB/s";
+            }
             foreach (var card in ModelsExpander.Items.OfType<SettingsCard>())
                 if (card.Content is StackPanel sp)
                     foreach (var bar in sp.Children.OfType<ProgressBar>())
@@ -120,9 +141,20 @@ public sealed partial class SettingsPage : Page
         finally
         {
             _downloads.Remove(m.FileName);
+            _downloadRows.Remove(m.FileName);
+            ModelDownloadStatus.Children.Remove(row);
+            if (_downloads.Count == 0) ModelDownloadStatus.Visibility = Visibility.Collapsed;
             cts.Dispose();
             BuildModels();
         }
+    }
+
+    private void StudioAccent_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        AppSettings.Current.StudioAccent = TagOf(StudioAccentBox) ?? "System";
+        AppSettings.Current.Save();
+        App.MainWindow?.ApplyStudioAccent();
     }
 
     private void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
