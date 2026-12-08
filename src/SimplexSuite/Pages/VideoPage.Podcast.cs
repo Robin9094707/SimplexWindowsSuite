@@ -147,7 +147,7 @@ public sealed partial class VideoPage
         var options = new TranscriptionOptions
         {
             ModelPath = model?.LocalPath ?? "", Language = settings.WhisperLanguage,
-            Threads = Math.Clamp(settings.WhisperThreads, 1, 6), Verbatim = settings.WhisperVerbatim,
+            Threads = Math.Clamp(settings.WhisperThreads, 1, 6), Verbatim = settings.WhisperVerbatim, UseVad = settings.WhisperVad,
         };
         bool complete = false;
         await RunBusyAsync("Transkribiere Audiospuren", async (progress, ct) =>

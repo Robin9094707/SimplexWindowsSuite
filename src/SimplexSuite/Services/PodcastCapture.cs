@@ -61,6 +61,10 @@ internal sealed class PodcastCapture
     }
 
     public float Peak(int slot) => _mics.FirstOrDefault(m => m.Slot == slot)?.Peak ?? 0;
+    /// <summary>Anzahl übersteuerter Samples seit Aufnahmebeginn.</summary>
+    public int Clips(int slot) => _mics.FirstOrDefault(m => m.Slot == slot)?.ClippedSamples ?? 0;
+    /// <summary>Datenrate aller laufenden Aufnahmen in Byte pro Sekunde (Kameras grob geschätzt).</summary>
+    public long BytesPerSecond => _mics.Sum(m => (long)m.BytesPerSecond) + _cameras.Count * 1_500_000L;
     public bool IsSpeaking(int slot) => _mics.Any(m => m.Slot == slot && m.Speaking);
     public bool LimitReached => _mics.Count == 1 && _mics[0].LimitReached;
     public bool Missing(int slot) => _mics.Any(m => m.Slot == slot && m.Failed);
@@ -72,7 +76,7 @@ internal sealed class PodcastCapture
     }
 
     public void Start(PodcastProjects store, Guid project, IReadOnlyList<MicrophoneSlot> settings,
-        IReadOnlyList<StudioDevice?> cameras, bool highQuality, ILivePodcastSpeech? live = null, double? durationLimit = null)
+        IReadOnlyList<StudioDevice?> cameras, bool highQuality, ILivePodcastSpeech? live = null, double? durationLimit = null, int bitDepth = 16)
     {
         using var enumerator = new MMDeviceEnumerator();
         _clock.Start();
@@ -82,7 +86,7 @@ internal sealed class PodcastCapture
             if (mic.DeviceId == null) continue;
             try
             {
-                var recording = new MicCapture(i, mic, enumerator.GetDevice(mic.DeviceId), store.NewMedia(project, ".wav"), _clock, live, durationLimit);
+                var recording = new MicCapture(i, mic, enumerator.GetDevice(mic.DeviceId), store.NewMedia(project, ".wav"), _clock, live, durationLimit, bitDepth);
                 try { recording.Start(); }
                 catch { recording.Dispose(); throw; }
                 _mics.Add(recording);
@@ -122,6 +126,62 @@ internal sealed class PodcastCapture
         return tracks;
     }
 
+    /// <summary>
+    /// Soundcheck: hört alle gewählten Mikrofone gleichzeitig für einige Sekunden ab (ohne zu speichern)
+    /// und bewertet Pegel, Grundrauschen und Übersteuerung.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<int, LevelReport>> CheckLevelsAsync(IReadOnlyList<(int Slot, string DeviceId)> devices,
+        TimeSpan length, IProgress<(int Slot, float Peak, double Progress)>? progress, CancellationToken ct)
+    {
+        var meters = new Dictionary<int, LevelMeter>();
+        var captures = new List<(int Slot, WasapiCapture Capture, MMDevice Device)>();
+        var failures = new Dictionary<int, LevelReport>();
+        using var enumerator = new MMDeviceEnumerator();
+        try
+        {
+            foreach (var (slot, id) in devices)
+            {
+                try
+                {
+                    var device = enumerator.GetDevice(id);
+                    var capture = new WasapiCapture(device, false, 40) { WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(48000, 1) };
+                    var meter = meters[slot] = new LevelMeter();
+                    capture.DataAvailable += (_, e) =>
+                    {
+                        lock (meter) meter.Add(MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded - e.BytesRecorded % 4)));
+                    };
+                    captures.Add((slot, capture, device));
+                    capture.StartRecording();
+                }
+                catch { failures[slot] = new LevelReport(-140, -140, -140, 0, LevelVerdict.NoSignal); }
+            }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed < length)
+            {
+                await Task.Delay(80, ct);
+                foreach (var (slot, meter) in meters)
+                {
+                    float peak;
+                    lock (meter) peak = meter.CurrentPeak;
+                    progress?.Report((slot, peak, watch.Elapsed / length));
+                }
+            }
+        }
+        finally
+        {
+            foreach (var (_, capture, device) in captures)
+            {
+                try { capture.StopRecording(); } catch { }
+                capture.Dispose();
+                device.Dispose();
+            }
+        }
+        var result = new Dictionary<int, LevelReport>(failures);
+        foreach (var (slot, meter) in meters)
+            lock (meter) result[slot] = meter.Report();
+        return result;
+    }
+
     public static void KeepAwake(bool enable)
     {
         const uint continuous = 0x80000000;
@@ -136,7 +196,9 @@ internal sealed class PodcastCapture
 
     private sealed class MicCapture : IDisposable
     {
-        private static readonly WaveFormat Format = new(48000, 16, 1);
+        private const int Rate = 48000;
+        private readonly WaveFormat _fileFormat;
+        private readonly bool _float;
         private readonly MMDevice _device;
         private readonly WasapiCapture _capture;
         private readonly WaveFileWriter _writer;
@@ -149,11 +211,16 @@ internal sealed class PodcastCapture
         private long _bytes;
         private long _lastSpeech;
         private readonly long _limitBytes;
+        private byte[] _fileBuffer = Array.Empty<byte>();
+        private byte[] _liveBuffer = Array.Empty<byte>();
         private volatile bool _limitReached;
         private volatile float _peak;
         private volatile bool _muted;
         private volatile bool _failed;
+        private int _clipped;
         public float Peak => _peak;
+        public int ClippedSamples => Volatile.Read(ref _clipped);
+        public int BytesPerSecond => _fileFormat.AverageBytesPerSecond;
         public bool Speaking => !_muted && Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastSpeech)).TotalMilliseconds < 350;
         public bool LimitReached => _limitReached;
         public bool Muted { set => _muted = value; }
@@ -161,11 +228,14 @@ internal sealed class PodcastCapture
         public int Slot { get; }
         public string Name { get; }
 
-        public MicCapture(int slot, MicrophoneSlot settings, MMDevice device, string path, Stopwatch clock, ILivePodcastSpeech? live, double? durationLimit)
+        public MicCapture(int slot, MicrophoneSlot settings, MMDevice device, string path, Stopwatch clock, ILivePodcastSpeech? live,
+            double? durationLimit, int bitDepth)
         {
             _device = device;
+            _float = bitDepth >= 24;
+            _fileFormat = new WaveFormat(Rate, _float ? 24 : 16, 1);
             _limitBytes = durationLimit.HasValue
-                ? Math.Max(1L, (long)Math.Round(durationLimit.Value * Format.SampleRate)) * Format.BlockAlign
+                ? Math.Max(1L, (long)Math.Round(durationLimit.Value * Rate)) * _fileFormat.BlockAlign
                 : long.MaxValue;
             _live = settings.ExcludeFromTranscription ? null : live;
             _clock = clock;
@@ -174,8 +244,12 @@ internal sealed class PodcastCapture
             Slot = slot;
             Name = settings.Name;
             _muted = settings.Muted;
-            _capture = new WasapiCapture(device, false, 32) { WaveFormat = Format };
-            try { _writer = new WaveFileWriter(path, Format); }
+            // Studio: Windows liefert 32-Bit-Float (verlustfrei aus dem Mixformat) und wir speichern 24 Bit.
+            _capture = new WasapiCapture(device, false, 32)
+            {
+                WaveFormat = _float ? WaveFormat.CreateIeeeFloatWaveFormat(Rate, 1) : new WaveFormat(Rate, 16, 1),
+            };
+            try { _writer = new WaveFileWriter(path, _fileFormat); }
             catch { _capture.Dispose(); _device.Dispose(); throw; }
             _capture.DataAvailable += StorePacket;
             _capture.RecordingStopped += (_, e) =>
@@ -190,30 +264,81 @@ internal sealed class PodcastCapture
 
         private void StorePacket(object? sender, WaveInEventArgs packet)
         {
+            if (_float) StoreFloat(packet);
+            else StorePcm16(packet);
+            // Die WAV-Längenfelder regelmäßig auf Platte schreiben, damit auch ein abgebrochener Take lesbar bleibt.
+            if (_bytes / (_fileFormat.AverageBytesPerSecond * 5L) != _lastFlush)
+            {
+                _lastFlush = _bytes / (_fileFormat.AverageBytesPerSecond * 5L);
+                _writer.Flush();
+            }
+        }
+
+        private long _lastFlush;
+
+        private void StorePcm16(WaveInEventArgs packet)
+        {
             int count = (int)Math.Min(packet.BytesRecorded, _limitBytes - _bytes);
-            count -= count % Format.BlockAlign;
+            count -= count % _fileFormat.BlockAlign;
             if (count == 0) return;
             if (_offset < 0)
-                _offset = Math.Max(0, _clock.Elapsed.TotalSeconds - (double)packet.BytesRecorded / Format.AverageBytesPerSecond);
-            int peak = 0;
+                _offset = Math.Max(0, _clock.Elapsed.TotalSeconds - (double)packet.BytesRecorded / _fileFormat.AverageBytesPerSecond);
+            int peak = 0, clipped = 0;
             double energy = 0;
             if (_muted) Array.Clear(packet.Buffer, 0, count);
             else for (int i = 0; i < count; i += 2)
             {
                 int sample = BinaryPrimitives.ReadInt16LittleEndian(packet.Buffer.AsSpan(i, 2));
-                peak = Math.Max(peak, Math.Abs(sample));
+                int magnitude = Math.Abs(sample);
+                peak = Math.Max(peak, magnitude);
+                if (magnitude >= 32420) clipped++;
                 energy += (double)sample * sample;
             }
             if (energy / (count / 2) > 370 * 370)
                 Interlocked.Exchange(ref _lastSpeech, Stopwatch.GetTimestamp());
+            if (clipped > 0) Interlocked.Add(ref _clipped, clipped);
             _peak = peak / 32768f;
             _writer.Write(packet.Buffer, 0, count);
-            _live?.Add(Slot, Name, packet.Buffer, count, _offset + (double)_bytes / Format.AverageBytesPerSecond);
+            _live?.Add(Slot, Name, packet.Buffer, count, _offset + (double)_bytes / _fileFormat.AverageBytesPerSecond);
             _bytes += count;
             _limitReached = _bytes >= _limitBytes;
-            // Die WAV-Längenfelder regelmäßig auf Platte schreiben, damit auch ein abgebrochener Take lesbar bleibt.
-            if (_bytes / (Format.AverageBytesPerSecond * 5L) != (_bytes - count) / (Format.AverageBytesPerSecond * 5L))
-                _writer.Flush();
+        }
+
+        private void StoreFloat(WaveInEventArgs packet)
+        {
+            int available = packet.BytesRecorded / 4;
+            int samples = (int)Math.Min(available, (_limitBytes - _bytes) / _fileFormat.BlockAlign);
+            if (samples <= 0) return;
+            if (_offset < 0)
+                _offset = Math.Max(0, _clock.Elapsed.TotalSeconds - (double)available / Rate);
+            var source = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(packet.Buffer.AsSpan(0, samples * 4));
+            if (_muted) source.Clear();
+            float peak = 0;
+            int clipped = 0;
+            double energy = 0;
+            foreach (var value in source)
+            {
+                float magnitude = Math.Abs(value);
+                if (magnitude > peak) peak = magnitude;
+                if (magnitude >= 0.989f) clipped++;
+                energy += (double)value * value;
+            }
+            // Gleiche Sprechschwelle wie bei 16 Bit (370 von 32768)
+            if (energy / samples > 0.0113 * 0.0113)
+                Interlocked.Exchange(ref _lastSpeech, Stopwatch.GetTimestamp());
+            if (clipped > 0) Interlocked.Add(ref _clipped, clipped);
+            _peak = Math.Min(1f, peak);
+            if (_fileBuffer.Length < samples * 3) _fileBuffer = new byte[samples * 3 + 3072];
+            int written = PcmConvert.FloatTo24(source, _fileBuffer);
+            _writer.Write(_fileBuffer, 0, written);
+            if (_live != null)
+            {
+                if (_liveBuffer.Length < samples * 2) _liveBuffer = new byte[samples * 2 + 2048];
+                int live = PcmConvert.FloatTo16(source, _liveBuffer);
+                _live.Add(Slot, Name, _liveBuffer, live, _offset + (double)_bytes / _fileFormat.AverageBytesPerSecond);
+            }
+            _bytes += written;
+            _limitReached = _bytes >= _limitBytes;
         }
 
         public async Task<CapturedMedia?> StopAsync()
@@ -229,8 +354,8 @@ internal sealed class PodcastCapture
             }
             var info = new MediaInfo
             {
-                Kind = MediaKind.Audio, HasAudio = true, AudioChannels = 1, SampleRate = Format.SampleRate,
-                Duration = (double)_bytes / Format.AverageBytesPerSecond,
+                Kind = MediaKind.Audio, HasAudio = true, AudioChannels = 1, SampleRate = Rate,
+                Duration = (double)_bytes / _fileFormat.AverageBytesPerSecond,
             };
             return new CapturedMedia("mic:" + _deviceId, Name, _path, Math.Max(0, _offset), info, true);
         }

@@ -86,6 +86,13 @@ public sealed partial class VideoPage
         formatBox.SelectedIndex = _project.Tracks.Any(t => t.Kind == TrackKind.Video && t.Clips.Count > 0) ? 3 : 0;
         var normalization = new CheckBox { Content = "Podcast-Lautheit (Ziel: −16 LUFS Stereo)" };
         Place(normalization, 5, 0, 2);
+        int markerCount = _project.ChaptersFor(0, _project.Duration).Count;
+        var chapters = new CheckBox
+        {
+            Content = markerCount > 0 ? $"Kapitel einbetten ({markerCount})" : "Kapitel einbetten (keine Kapitelmarken gesetzt)",
+            IsChecked = markerCount > 0, IsEnabled = markerCount > 0,
+        };
+        Place(chapters, 6, 0, 2);
         var dialog = new ContentDialog
         {
             Title = "Podcast exportieren",
@@ -112,6 +119,7 @@ public sealed partial class VideoPage
             Artist = _podcast?.Host,
             ScaleFactor = scales[Math.Max(0, resBox.SelectedIndex)],
         };
+        if (chapters.IsChecked == true) settings.Chapters = _project.ChaptersFor(0, _project.Duration);
         var snapshot = _project.DeepClone();
         var started = DateTime.Now;
         await RunBusyAsync("Exportiere " + Path.GetFileName(path), async (p, ct) =>
@@ -205,6 +213,7 @@ public sealed partial class VideoPage
             var transcript = await WhisperTranscriber.TranscribeAsync(samples, new TranscriptionOptions
             {
                 ModelPath = model.LocalPath, Language = lang, Translate = translate.IsOn, Threads = AppSettings.Current.WhisperThreads, Verbatim = false,
+                UseVad = AppSettings.Current.WhisperVad,
             }, whisperProgress, ct);
             var track = _project.Tracks.FirstOrDefault(t => t.Kind == TrackKind.Text && t.Name == "Untertitel");
             if (track is { Clips.Count: > 0 } && !await Ui.ConfirmAsync("Untertitel ersetzen?", "Die bestehenden Untertitelclips auf dieser Spur werden ersetzt.", "Ersetzen")) return;

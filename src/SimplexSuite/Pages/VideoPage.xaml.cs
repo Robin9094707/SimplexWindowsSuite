@@ -800,6 +800,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
             case VirtualKey.I when ctrl: Import_Click(this, new RoutedEventArgs()); break;
             case VirtualKey.E when ctrl: Export_Click(this, new RoutedEventArgs()); break;
             case VirtualKey.T when !ctrl: AddText_Click(this, new RoutedEventArgs()); break;
+            case VirtualKey.M when !ctrl: AddChapterAtPlayhead(); break;
             case VirtualKey.Left: StepFrame(shift ? -(int)Math.Round(_project.Fps) : -1); break;
             case VirtualKey.Right: StepFrame(shift ? (int)Math.Round(_project.Fps) : 1); break;
             case VirtualKey.Home: StopPlayback(); Timeline.Playhead = 0; Timeline.EnsurePlayheadVisible(); UpdateTime(); RequestFrame(); break;

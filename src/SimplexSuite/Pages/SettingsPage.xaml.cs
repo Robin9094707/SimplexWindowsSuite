@@ -27,6 +27,7 @@ public sealed partial class SettingsPage : Page
         Select(LanguageBox, s.WhisperLanguage);
         ThreadsBox.Value = Math.Clamp(s.WhisperThreads, 1, 6);
         VerbatimSwitch.IsOn = s.WhisperVerbatim;
+        VadSwitch.IsOn = s.WhisperVad;
         HighlightsBox.Value = Math.Clamp(s.SummaryHighlights, 3, 16);
         FillSummaryModels(Array.Empty<string>());
         BuildRetakeModels();
@@ -53,7 +54,7 @@ public sealed partial class SettingsPage : Page
         ModelsExpander.Items.Clear();
         foreach (var m in WhisperModels.All)
         {
-            var card = new SettingsCard { Header = m.DisplayName, Description = $"{m.Description} · {m.SizeMb} MB · {m.RamHint}" };
+            var card = new SettingsCard { Header = m.ListName, Description = $"{m.Description} · {m.SizeMb} MB · {m.RamHint}" };
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             if (_downloads.ContainsKey(m.FileName))
             {
@@ -99,7 +100,7 @@ public sealed partial class SettingsPage : Page
         box.Items.Clear();
         if (inherit) box.Items.Add(new ComboBoxItem { Content = "Modell für die Endfassung", Tag = "" });
         foreach (var model in models)
-            box.Items.Add(new ComboBoxItem { Content = model.DisplayName + (model.IsInstalled ? "" : " (nicht installiert)"), Tag = model.FileName });
+            box.Items.Add(new ComboBoxItem { Content = model.ListName + (model.IsInstalled ? "" : " (nicht installiert)"), Tag = model.FileName });
         Select(box, selected ?? "");
     }
 
@@ -301,6 +302,15 @@ public sealed partial class SettingsPage : Page
         if (_loading || double.IsNaN(args.NewValue)) return;
         AppSettings.Current.WhisperThreads = (int)args.NewValue;
         AppSettings.Current.Save();
+    }
+
+    private async void VadSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        AppSettings.Current.WhisperVad = VadSwitch.IsOn;
+        AppSettings.Current.Save();
+        if (VadSwitch.IsOn && !WhisperModels.Vad.IsInstalled && !await WhisperModels.EnsureVadAsync(CancellationToken.None))
+            App.MainWindow?.ShowError("Sprechpausen-Filter", "Der Filter konnte nicht geladen werden. Bis dahin werden Pausen über den Pegel erkannt.");
     }
 
     private void VerbatimSwitch_Toggled(object sender, RoutedEventArgs e)

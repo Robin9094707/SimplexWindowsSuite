@@ -108,6 +108,7 @@ public sealed class PodcastProject
                 clip.AudioFadeOut = Math.Max(clip.AudioFadeOut, Math.Min(fade, clip.Duration / 3));
             track.Clips.Sort((a, b) => a.Start.CompareTo(b.Start));
         }
+        Timeline.CutMarkers(from, to);
     }
 }
 
@@ -232,6 +233,10 @@ public sealed class PodcastPreferences
     public bool VoiceClarity { get; set; } = true;
     public bool ReduceBleed { get; set; }
     public bool PlaySoundsLive { get; set; }
+    /// <summary>16 = kompakt, 24 = Studio (mehr Reserve gegen Übersteuern und Rauschen).</summary>
+    public int BitDepth { get; set; } = 24;
+    /// <summary>Sekunden Countdown vor dem Aufnahmestart (0 = aus).</summary>
+    public int Countdown { get; set; } = 3;
 
     [JsonIgnore] public HostProfile ActiveHost =>
         Hosts.FirstOrDefault(h => h.Id == HostId) ?? Hosts.First();

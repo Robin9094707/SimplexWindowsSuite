@@ -161,7 +161,7 @@ public static class AudioIO
         if (p.ExitCode != 0) throw new FfmpegException("Export fehlgeschlagen:\n" + Ffmpeg.Tail(err, 1500));
     }
 
-    private static string BuildFfMetadata(List<(double Time, string Title)> chapters, double totalSeconds)
+    internal static string BuildFfMetadata(List<(double Time, string Title)> chapters, double totalSeconds)
     {
         var sb = new StringBuilder(";FFMETADATA1\n");
         var sorted = chapters.OrderBy(c => c.Time).ToList();

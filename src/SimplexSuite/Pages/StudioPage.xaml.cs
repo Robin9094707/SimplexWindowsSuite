@@ -57,6 +57,7 @@ public sealed partial class StudioPage : Page, IDisposable
             BleedBox.IsChecked = _settings.ReduceBleed;
             MonitorBox.IsChecked = _settings.PlaySoundsLive;
             QualityBox.SelectedIndex = _settings.HighQuality ? 1 : 0;
+            ShowRecordingOptions();
             _form = false;
             ShowProfiles();
             if (_settings.LastProject is Guid id)
@@ -120,6 +121,7 @@ public sealed partial class StudioPage : Page, IDisposable
         if (_capture is { } take && !_stopping)
         {
             TickLiveSpeech(take.Elapsed);
+            TickDisk(take);
             ClockText.Text = TimeFormat.Format(_takeBase + take.Elapsed, false);
             var active = new List<string>();
             for (int i = 0; i < _rows.Count; i++)
@@ -128,20 +130,23 @@ public sealed partial class StudioPage : Page, IDisposable
                 var slot = _settings.ActiveHost.Mics[i];
                 row.Meter.Value = take.Peak(i) * 100;
                 bool speaking = !row.Mute.Value && !take.Missing(i) && take.IsSpeaking(i);
+                int clips = take.Clips(i);
                 string state = take.Missing(i) ? "Getrennt" : row.Mute.Value ? "Stumm"
                     : slot.DeviceId == null ? "Ohne Gerät" : row.Meter.Value >= 98 ? "Übersteuert"
-                    : speaking ? "Spricht" : "Bereit";
+                    : speaking ? "Spricht" : clips > 0 ? "Übersteuert war" : "Bereit";
+                ToolTipService.SetToolTip(row.State, clips > 0 ? $"{clips} Samples übersteuert – Gain etwas verringern." : null);
                 if (row.State.Text != state)
                 {
                     row.State.Text = state;
-                    row.Card.BorderBrush = Ui.ThemeBrush(state == "Übersteuert" ? "SystemFillColorCautionBrush"
+                    row.Card.BorderBrush = Ui.ThemeBrush(state is "Übersteuert" or "Übersteuert war" ? "SystemFillColorCautionBrush"
                         : speaking ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush");
-                    row.State.Foreground = state is "Spricht" or "Übersteuert" ? row.Card.BorderBrush
+                    row.State.Foreground = state is "Spricht" or "Übersteuert" or "Übersteuert war" ? row.Card.BorderBrush
                         : Ui.ThemeBrush("TextFillColorSecondaryBrush");
                 }
                 if (speaking) active.Add(row.Identity.Text);
             }
             SpeakingNow.Text = active.Count == 0 ? "Sprechpause" : string.Join(" · ", active);
+            StatusText.Text = RecordingStatus(take);
             if (take.CameraFailed) DevicesText.Text = "Eine Kamera hat die Aufnahme unterbrochen.";
         }
         else if (!Busy && DateTime.UtcNow >= _nextDeviceCheck)
@@ -356,6 +361,7 @@ public sealed partial class StudioPage : Page, IDisposable
         _settings.VoiceClarity = ClarityBox.IsChecked == true;
         _settings.ReduceBleed = BleedBox.IsChecked == true;
         _settings.PlaySoundsLive = MonitorBox.IsChecked == true;
+        ReadRecordingOptions();
         SavePreferences();
     }
 
@@ -458,7 +464,11 @@ public sealed partial class StudioPage : Page, IDisposable
         bool recording = Recording;
         bool busy = Busy;
         ProjectCard.Visibility = ProfileControls.Visibility = CameraCard.Visibility = ClarityBox.Visibility = BleedBox.Visibility =
-            recording || _stopping ? Visibility.Collapsed : Visibility.Visible;
+            RecordingOptions.Visibility = recording || _stopping ? Visibility.Collapsed : Visibility.Visible;
+        EditorButton.Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
+        MarkerButton.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+        if (!recording) MarkerLabel.Text = "Kapitelmarke";
+        SoundcheckButton.IsEnabled = BitDepthBox.IsEnabled = CountdownBox.IsEnabled = !recording && !busy && !_checkingLevels;
         if (recording || _stopping) CameraColumn.Width = new GridLength(0);
         else CameraColumn.Width = StudioContent.Width < 890 ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
         ActiveEpisodeTitle.Text = Project?.Name ?? "Aufnahmestudio";
@@ -492,7 +502,7 @@ public sealed partial class StudioPage : Page, IDisposable
         ProjectDetails.Text = Project is { } project
             ? $"{project.Host}  ·  {TimeFormat.Format(project.Timeline.Duration, false)}  ·  {project.Timeline.Tracks.Sum(t => t.Clips.Count)} Clips  ·  Bearbeitet {project.Modified.ToLocalTime():dd.MM.yyyy HH:mm}"
             : "Wähle eine Folge oder lege eine neue an.";
-        RecordButton.IsEnabled = !busy;
+        RecordButton.IsEnabled = !busy && !_checkingLevels;
         RecordLabel.Text = recording ? "Aufnahme stoppen" : Project?.Timeline.Duration > 0 ? "Aufnahme fortsetzen" : "Aufnahme starten";
         if (!recording && !busy)
         {
@@ -509,6 +519,7 @@ public sealed partial class StudioPage : Page, IDisposable
     private async void Record_Click(object sender, RoutedEventArgs e)
     {
         if (Busy) return;
+        if (_countdown != null) { _countdown.Cancel(); return; }
         if (Recording) { await FinishRecordingAsync(); return; }
         try
         {
@@ -523,7 +534,13 @@ public sealed partial class StudioPage : Page, IDisposable
                 .Select(id => _cameras.FirstOrDefault(c => c.Id == id)).ToArray();
             if (_settings.ActiveHost.Mics.All(m => m.DeviceId == null) && selected.All(c => c == null))
                 throw new InvalidOperationException("Wähle mindestens ein Mikrofon oder eine angeschlossene Kamera.");
-            _takeBase = Project!.Timeline.Duration;
+            if (!await CountdownAsync()) return;
+            if (Recording || Busy || Project == null) return;
+            _takeBase = Project.Timeline.Duration;
+            _takeMarkers.Clear();
+            _diskText = "";
+            _diskWarned = false;
+            _nextDiskCheck = DateTime.MinValue;
             _soundEvents.Clear();
             _takeSounds.Clear();
             var take = new PodcastCapture();
@@ -536,7 +553,7 @@ public sealed partial class StudioPage : Page, IDisposable
                     Name = mic.Name, DeviceId = mic.DeviceId, Muted = mic.Muted,
                     ExcludeFromTranscription = Project.ExcludedTranscriptSlots.Contains(i),
                 }).ToArray();
-                take.Start(Store, Project.Id, microphones, selected, _settings.HighQuality, _liveSpeech);
+                take.Start(Store, Project.Id, microphones, selected, _settings.HighQuality, _liveSpeech, bitDepth: BitDepth);
             }
             catch
             {
@@ -547,9 +564,7 @@ public sealed partial class StudioPage : Page, IDisposable
             _capture = take;
             UpdateControls();
             StudioViewport.ChangeView(null, 0, null, true);
-            StatusText.Text = take.Errors.Count == 0
-                ? "Aufnahme läuft · Bildschirm und PC bleiben wach."
-                : "Aufnahme läuft · " + string.Join(" · ", take.Errors);
+            StatusText.Text = RecordingStatus(take);
         }
         catch (Exception ex) { Ui.Error("Aufnahme starten", ex); }
     }
@@ -589,6 +604,7 @@ public sealed partial class StudioPage : Page, IDisposable
             foreach (var (effect, file, at) in _soundEvents)
                 project.AddMedia(project.TrackFor("sounds", "Soundeffekte", TrackKind.Audio), file, effect.Name,
                     new MediaInfo { HasAudio = true, Kind = MediaKind.Audio, Duration = effect.Duration }, _takeBase + at);
+            StoreTakeMarkers(project);
             var devices = _microphones.ToDictionary(m => m.Id, m => m.Name);
             var recording = new PodcastRecording(take.Id, captures.Select(c => c.Offset + c.Info.Duration).DefaultIfEmpty(0).Max(),
                 captures.Where(c => c.Voice).Select(c => new RecordingMicrophone(c.Name, c.Key[4..],
@@ -795,6 +811,7 @@ public sealed partial class StudioPage : Page, IDisposable
 
     private void TriggerSound(int slot)
     {
+        if (slot == StreamDeckKeys.MarkerKey) { AddTakeMarker(); return; }
         if (!_started || Busy) return;
         var sound = _settings.Sounds.FirstOrDefault(s => s.Slot == slot);
         if (sound == null) return;
@@ -820,11 +837,13 @@ public sealed partial class StudioPage : Page, IDisposable
     private async void Hotkeys_Click(object sender, RoutedEventArgs e)
     {
         var available = _keys?.Available ?? Array.Empty<int>();
-        var missing = Enumerable.Range(1, 8).Except(available).ToArray();
+        var missing = Enumerable.Range(1, 8).Append(StreamDeckKeys.MarkerKey).Except(available)
+            .Select(k => k == StreamDeckKeys.MarkerKey ? "M" : k.ToString()).ToArray();
         string extra = missing.Length == 0 ? "" : $"\n\nWindows konnte diese Tasten nicht registrieren: {string.Join(", ", missing)}.";
         await Ui.InfoAsync("Stream Deck",
             "Lege im Stream Deck die Aktion „System → Hotkey“ an. Weise Strg + Umschalt + 1 bis 8 zu und belege den entsprechenden Sound hier. " +
-            "Jeder Tastendruck setzt während der Aufnahme einen eigenen Clip auf die Soundeffektspur. Für Live-Monitoring nutze Kopfhörer." + extra);
+            "Jeder Tastendruck setzt während der Aufnahme einen eigenen Clip auf die Soundeffektspur. Für Live-Monitoring nutze Kopfhörer.\n\n" +
+            "Strg + Umschalt + M setzt eine Kapitelmarke. Kapitel landen beim Export in MP3, M4A und MP4 (Spotify, Apple Podcasts, YouTube)." + extra);
     }
 
     public void Dispose()

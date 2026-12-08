@@ -127,6 +127,13 @@ public sealed class Clip
     }
 }
 
+public sealed class TimelineMarker
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public double Time { get; set; }
+    public string Title { get; set; } = "";
+}
+
 public sealed class VideoProject
 {
     public bool PodcastKaraoke { get; set; }
@@ -137,6 +144,8 @@ public sealed class VideoProject
     public List<MediaItem> Media { get; set; } = new();
     /// <summary>Spuren von oben nach unten (oberste Spur wird zuletzt, also oben, gezeichnet).</summary>
     public List<Track> Tracks { get; set; } = new();
+    /// <summary>Kapitelmarken (Zeit in der Timeline). Werden beim Export als MP3/M4A/MP4-Kapitel geschrieben.</summary>
+    public List<TimelineMarker> Markers { get; set; } = new();
 
     [JsonIgnore] public double Duration => Tracks.SelectMany(t => t.Clips).Select(c => c.End).DefaultIfEmpty(0).Max();
 
@@ -204,5 +213,38 @@ public sealed class VideoProject
         foreach (var t in Tracks)
             foreach (var c in t.Clips)
                 if (c.Start >= fromTime - 1e-6) c.Start = Math.Max(0, c.Start + delta);
+        foreach (var m in Markers)
+            if (m.Time >= fromTime - 1e-6) m.Time = Math.Max(0, m.Time + delta);
+    }
+
+    /// <summary>Verschiebt Marken nach dem Entfernen von [from, to); Marken im Bereich landen am Schnittpunkt.</summary>
+    public void CutMarkers(double from, double to)
+    {
+        foreach (var m in Markers)
+        {
+            if (m.Time >= to) m.Time -= to - from;
+            else if (m.Time > from) m.Time = from;
+        }
+        // Doppelte Marken an derselben Stelle zusammenfassen
+        Markers = Markers.GroupBy(m => Math.Round(m.Time, 2)).Select(g => g.First()).OrderBy(m => m.Time).ToList();
+    }
+
+    public TimelineMarker AddMarker(double time, string? title = null)
+    {
+        var marker = new TimelineMarker { Time = Math.Max(0, time), Title = string.IsNullOrWhiteSpace(title) ? $"Kapitel {Markers.Count + 1}" : title.Trim() };
+        Markers.Add(marker);
+        Markers.Sort((a, b) => a.Time.CompareTo(b.Time));
+        return marker;
+    }
+
+    /// <summary>Kapitel für einen Exportbereich (Zeiten relativ zum Bereichsbeginn). Fügt ein Startkapitel hinzu, falls nötig.</summary>
+    public List<(double Time, string Title)> ChaptersFor(double start, double end)
+    {
+        var inside = Markers.Where(m => m.Time >= start - 1e-6 && m.Time < end - 1).OrderBy(m => m.Time)
+            .Select(m => (Math.Max(0, m.Time - start), m.Title)).ToList();
+        if (inside.Count == 0) return inside;
+        if (inside[0].Item1 > 0.5) inside.Insert(0, (0, "Intro"));
+        else inside[0] = (0, inside[0].Title);
+        return inside;
     }
 }

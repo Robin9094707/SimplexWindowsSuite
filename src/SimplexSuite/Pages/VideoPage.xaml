@@ -41,6 +41,9 @@
             <AppBarButton Label="Bereich schneiden" Click="CutRange_Click" ToolTipService.ToolTip="Bereich aus allen Spuren schneiden und Lücke schließen">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8C6;" /></AppBarButton.Icon>
             </AppBarButton>
+            <AppBarButton Label="Kapitel" Click="Chapters_Click" ToolTipService.ToolTip="Kapitelmarken bearbeiten · M setzt eine Marke am Abspielkopf">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE7C1;" /></AppBarButton.Icon>
+            </AppBarButton>
             <AppBarButton Label="Exportieren" Click="Export_Click" ToolTipService.ToolTip="Podcast exportieren (Strg+E)">
                 <AppBarButton.Icon><FontIcon Glyph="&#xEDE1;" /></AppBarButton.Icon>
             </AppBarButton>

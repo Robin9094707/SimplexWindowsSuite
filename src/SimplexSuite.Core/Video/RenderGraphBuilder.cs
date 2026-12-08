@@ -43,6 +43,9 @@ public sealed class ExportSettings
     public bool PodcastLoudness { get; set; }
     public string? Title { get; set; }
     public string? Artist { get; set; }
+    /// <summary>Kapitel relativ zum Exportbeginn.</summary>
+    public List<(double Time, string Title)> Chapters { get; set; } = new();
+    public bool SupportsChapters => Container is "mp3" or "m4a" or "mp4" or "mov" or "mkv" or "flac";
     public bool IsAudioOnly => Container is "mp3" or "wav" or "m4a" or "flac";
 }
 
@@ -319,6 +322,14 @@ public static class RenderGraphBuilder
     {
         var a = new List<string> { "-y", "-filter_complex_threads", "2" };
         a.AddRange(g.InputArgs);
+        int chapterInput = -1;
+        if (e.Chapters.Count > 0 && e.SupportsChapters)
+        {
+            var meta = Path.Combine(g.WorkDir, "chapters.txt");
+            File.WriteAllText(meta, Audio.AudioIO.BuildFfMetadata(e.Chapters, g.Duration), new System.Text.UTF8Encoding(false));
+            chapterInput = g.InputArgs.Count(arg => arg == "-i");
+            a.AddRange(new[] { "-f", "ffmetadata", "-i", meta });
+        }
         string fcx = g.FilterComplex;
         string? vLabel = g.VideoLabel;
         if (e.Container == "gif" && vLabel != null)
@@ -338,10 +349,11 @@ public static class RenderGraphBuilder
         a.Add(fcx);
         if (!e.IsAudioOnly && vLabel != null) { a.Add("-map"); a.Add($"[{vLabel}]"); }
         if (e.Container != "gif" && audioLabel != null) { a.Add("-map"); a.Add($"[{audioLabel}]"); }
+        if (chapterInput >= 0) a.AddRange(new[] { "-map_chapters", chapterInput.ToString(CultureInfo.InvariantCulture) });
 
         switch (e.Container)
         {
-            case "mp3": a.AddRange(new[] { "-c:a", "libmp3lame", "-b:a", e.AudioBitrateKbps + "k" }); break;
+            case "mp3": a.AddRange(new[] { "-c:a", "libmp3lame", "-b:a", e.AudioBitrateKbps + "k", "-id3v2_version", "3" }); break;
             case "wav": a.AddRange(new[] { "-c:a", "pcm_s24le", "-rf64", "auto" }); break;
             case "flac": a.AddRange(new[] { "-c:a", "flac", "-sample_fmt", "s32" }); break;
             case "m4a": a.AddRange(new[] { "-c:a", "aac", "-b:a", e.AudioBitrateKbps + "k" }); break;

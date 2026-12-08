@@ -8,6 +8,7 @@ internal sealed class StreamDeckKeys : IDisposable
     private const uint ModControl = 2, ModShift = 4, ModNoRepeat = 0x4000;
     private const uint SubclassId = 8120;
     private const int BaseId = 820;
+    public const int MarkerKey = 9;
     private readonly nint _window;
     private readonly SubclassProcedure _proc;
     private readonly Action<int> _pressed;
@@ -22,13 +23,16 @@ internal sealed class StreamDeckKeys : IDisposable
         for (int key = 1; key <= 8; key++)
             if (RegisterHotKey(window, BaseId + key, ModControl | ModShift | ModNoRepeat, (uint)(0x30 + key)))
                 _registered.Add(key);
+        // Strg + Umschalt + M setzt eine Kapitelmarke.
+        if (RegisterHotKey(window, BaseId + MarkerKey, ModControl | ModShift | ModNoRepeat, 0x4D))
+            _registered.Add(MarkerKey);
     }
 
     public IReadOnlyList<int> Available => _registered;
 
     private nint WindowMessage(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
-        if (message == HotkeyMessage && wParam > BaseId && wParam <= BaseId + 8)
+        if (message == HotkeyMessage && wParam > BaseId && wParam <= BaseId + MarkerKey)
         {
             _pressed((int)wParam - BaseId);
             return 0;

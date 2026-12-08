@@ -216,6 +216,26 @@ public sealed partial class TimelineView : UserControl
         var bottom = new Rectangle { Width = duration * _pps, Height = 1, Fill = Ui.ThemeBrush("DividerStrokeColorDefaultBrush") };
         Canvas.SetTop(bottom, RulerHeight - 1);
         RulerLayer.Children.Add(bottom);
+        if (_project == null) return;
+        var flag = Ui.ThemeBrush("SystemFillColorAttentionBrush");
+        foreach (var marker in _project.Markers)
+        {
+            double x = marker.Time * _pps;
+            var line = new Rectangle { Width = 1, Height = Math.Max(0, Surface.Height - RulerHeight), Fill = flag, Opacity = 0.45, IsHitTestVisible = false };
+            Canvas.SetLeft(line, x);
+            Canvas.SetTop(line, RulerHeight);
+            RulerLayer.Children.Add(line);
+            var points = new PointCollection();
+            points.Add(new Windows.Foundation.Point(0, 0));
+            points.Add(new Windows.Foundation.Point(10, 0));
+            points.Add(new Windows.Foundation.Point(10, 7));
+            points.Add(new Windows.Foundation.Point(0, 12));
+            var pin = new Polygon { Points = points, Fill = flag };
+            ToolTipService.SetToolTip(pin, $"{TimeFormat.Format(marker.Time, false)} · {marker.Title}");
+            Canvas.SetLeft(pin, x);
+            Canvas.SetTop(pin, 2);
+            RulerLayer.Children.Add(pin);
+        }
     }
 
     private FrameworkElement BuildHeader(Track track, double h)

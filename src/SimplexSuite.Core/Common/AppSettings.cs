@@ -19,6 +19,8 @@ public sealed class AppSettings
     public string WhisperLanguage { get; set; } = "de";
     public int WhisperThreads { get; set; } = Math.Max(1, Environment.ProcessorCount - 1);
     public bool WhisperVerbatim { get; set; } = true;
+    /// <summary>Sprechpausen vor der Erkennung herausfiltern (Silero-VAD).</summary>
+    public bool WhisperVad { get; set; } = true;
     public int WorkingSampleRate { get; set; } = 48000;
     public bool ForceMono { get; set; }
     public int MaxUndoMegabytes { get; set; } = 1024;

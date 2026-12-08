@@ -11,11 +11,11 @@ Entwicklungsstände baut [GitHub Actions](https://github.com/Robin9094707/Simple
 ## Aufnahme
 
 1. Im Bereich **Aufnahme** ein Projekt wählen oder eine neue Folge anlegen.
-2. Bis zu vier Windows-Mikrofone auswählen, Sprecher eintragen und bei Bedarf ein Moderationsprofil anlegen. Windows-Geräte-IDs werden gespeichert. Bei einem geänderten Treiber oder USB-Anschluss kann Windows eine neue Geräte-ID vergeben.
+2. Bis zu vier Windows-Mikrofone auswählen, mit **Soundcheck** einpegeln, Sprecher eintragen und bei Bedarf ein Moderationsprofil anlegen. Windows-Geräte-IDs werden gespeichert. Bei einem geänderten Treiber oder USB-Anschluss kann Windows eine neue Geräte-ID vergeben.
 3. Für Video bis zu zwei DirectShow-Kameras auswählen. **Sparsam** rendert bis 720p bei 24 Bildern pro Sekunde, **Hoch** bis 1080p bei 30 Bildern pro Sekunde. Die Hardware bestimmt die erreichbare Qualität.
 4. **Aufnahme starten**. Beim Anhalten wird der Take gespeichert. **Aufnahme fortsetzen** hängt weitere Takes an die Folge an. Windows verhindert den automatischen Standby und schaltet das Display während der Aufnahme nicht automatisch ab.
 
-Mikrofone landen separat als Mono-WAV mit 48 kHz und 16 Bit. Die Anwendung schreibt laufend auf die Festplatte. Im Schnitt kann man Clips und Spuren einzeln bearbeiten. **Stimme klarer machen** verwendet Rauschminderung, Hochpass, EQ und Kompression. **Übersprechen reduzieren** vergleicht den Pegel der Mikrofone eines Takes und senkt schwächere, zugleich aktive Mikrofone ab. Bei leisen oder gleichzeitigen Sprechern kann das Ergebnis abweichen. Die Rohdateien bleiben erhalten.
+Mikrofone landen separat als Mono-WAV mit 48 kHz und 24 Bit (wahlweise 16 Bit). Die Anwendung schreibt laufend auf die Festplatte. Im Schnitt kann man Clips und Spuren einzeln bearbeiten. **Stimme klarer machen** verwendet Rauschminderung, Hochpass, EQ und Kompression. **Übersprechen reduzieren** vergleicht den Pegel der Mikrofone eines Takes und senkt schwächere, zugleich aktive Mikrofone ab. Bei leisen oder gleichzeitigen Sprechern kann das Ergebnis abweichen. Die Rohdateien bleiben erhalten.
 
 ### OBS und Soundboard
 
@@ -27,14 +27,14 @@ Die bis zu acht Soundboard-Slots lassen sich mit einer Datei belegen. Im Stream 
 
 - Clips ziehen, an den Rändern trimmen oder am Abspielkopf teilen. **Bereich schneiden** entfernt einen Zeitraum synchron auf allen Spuren und setzt kurze Audioblenden. Lautstärke, Stummschaltung, Blenden und Stimmfilter sind pro Clip einstellbar. Video unterstützt mehrere Bildspuren, Titel und Bildkorrekturen.
 - **Sprecher aus einem Clip aufteilen** erkennt Sprecherwechsel lokal und verteilt die Sprechabschnitte auf benannte Spuren. Bei gleichzeitigem Sprechen bleiben Stimmen im gleichen Ausschnitt hörbar.
-- **Transkript** erstellt mit einem unter **Einstellungen** geladenen Whisper-Modell Texte pro Mikrofon oder importierter Spur. **Small** ist ein guter Einstieg für 8 GB RAM. Sprecher können im Clip-Inspektor benannt werden. TXT, SRT und WebVTT stehen als Ausgabe zur Verfügung.
+- **Transkript** erstellt mit einem unter **Einstellungen** geladenen Sprachmodell (Parakeet v3 oder Whisper) Texte pro Mikrofon oder importierter Spur. **Parakeet v3** ist schnell und sehr genau. Für ältere PCs ist **Small** ein guter Einstieg. Sprecher können im Clip-Inspektor benannt werden. TXT, SRT und WebVTT stehen als Ausgabe zur Verfügung.
 - Audioexport als MP3, WAV (24 Bit), FLAC oder M4A. **Spotify · MP3** nutzt 320 kbit/s und eine Lautheitsnormalisierung mit dem Zielwert −16 LUFS Stereo. MP4 ist für Videopodcasts verfügbar. **Spur einzeln exportieren** erzeugt eine WAV mit dem Zeitraster der vollständigen Folge.
 
 ## Projektdaten und Build
 
 Projekte, Profile und Audio bleiben auf dem PC. Im Studio öffnet **Projektordner** den Speicherort. Gelöschte Projekte werden nach Bestätigung in **Gelöschte Projekte** verschoben. Spracherkennung verarbeitet die Aufnahmen auf dem PC. Der Modell-Download sowie die Update-Prüfung benötigen Internet.
 
-Der Windows-Workflow baut die App inklusive .NET, Windows App SDK, FFmpeg und Whisper-Laufzeit. Der Standardbranch und Versions-Tags `v2.x.y` veröffentlichen EXE und ZIP nach erfolgreichem Build. Die FFmpeg-Binärdateien stammen aus BtbN (ersatzweise Gyan Essentials). Lizenzinformationen liegen im ausgelieferten FFmpeg-Ordner.
+Der Windows-Workflow baut die App inklusive .NET, Windows App SDK, FFmpeg und Whisper-Laufzeit. Der Standardbranch und Versions-Tags `v2.x.y` veröffentlichen EXE und ZIP nach erfolgreichem Build. Die FFmpeg-Binärdateien stammen aus BtbN (ersatzweise Gyan Essentials). Lizenzinformationen liegen im ausgelieferten FFmpeg-Ordner. Parakeet TDT 0.6B v3 stammt von NVIDIA und steht unter CC BY 4.0. Die sherpa-onnx-Konvertierung kommt von k2-fsa. Whisper-Modelle stehen unter MIT, Silero VAD unter MIT.
 
 ```powershell
 dotnet test tests/SimplexSuite.Core.Tests -c Release
@@ -55,6 +55,27 @@ Unter **Aufnahme → Transkription & OpenAI für dieses Projekt** lässt sich ei
 Für OpenAI den Schlüssel unter **Einstellungen** hinterlegen und die Folge freigeben. Windows DPAPI verschlüsselt den Schlüssel für das aktuelle Benutzerkonto. Der Live-Modus sendet nur in ausdrücklich dafür eingestellten Folgen kurze Audioabschnitte pro Mikrofon an `gpt-4o-mini-transcribe`. GPT-6 Luna erstellt vorläufige oder abschließende Markdown-Zusammenfassungen aus dem Transkript mit Sprecherbezeichnungen und Zeitmarken. Beim optionalen automatischen Zwischenstand ist der Abstand ungefähr drei Minuten. API-Nutzung wird separat abgerechnet.
 
 Einzelne Whisper-Modelle lassen sich in den Einstellungen entfernen und erneut laden. Heruntergeladene MB und MB/s stehen neben dem Fortschrittsbalken. Projekt- und Transkriptdateien bleiben beim Update am bisherigen Speicherort.
+
+## Neu in 2.3
+
+### Spitzen-Transkription lokal
+- **NVIDIA Parakeet v3** (rund 670 MB, neu in **Einstellungen → Sprachmodelle**) ist eines der derzeit genauesten offenen Spracherkennungsmodelle. Es arbeitet auf der CPU sehr schnell, setzt Satzzeichen und Großschreibung und liefert Wortzeiten für Wortschnitt und Untertitel. Es erkennt 25 europäische Sprachen, darunter Deutsch. Parakeet funktioniert auch als Live-Transkript und ist dort deutlich besser als Tiny oder Base.
+- Neue Whisper-Modelle: **Large v3 (Q5)** (volles Large-v3 für Dialekt und Fachbegriffe), **Large v3 Turbo (Q8)**, **Small (Q5)** und **Base (Q5)**. Die Whisper-Engine ist auf den aktuellen whisper.cpp-Stand aktualisiert.
+- **Sprechpausen-Filter (Silero VAD)**: Vor der Erkennung wird bestimmt, wo wirklich gesprochen wird. Dadurch entstehen in Pausen keine erfundenen Sätze, stille Mikrofonspuren werden übersprungen und lange Folgen sind schneller fertig. Blockgrenzen bei langen Aufnahmen liegen in Sprechpausen, so wird kein Wort mehr zerschnitten. Der Filter (0,9 MB) wird mit jedem Modell geladen und lässt sich in den Einstellungen abschalten.
+- OpenAI bleibt optional und muss pro Folge freigegeben werden.
+
+### Aufnahme
+- **Studio-Qualität mit 24 Bit / 48 kHz** pro Mikrofon (Standard). Das gibt mehr Reserve gegen Übersteuern und Rauschen. **Kompakt · 16 Bit** steht weiterhin zur Wahl.
+- **Soundcheck**: Alle gewählten Mikrofone, bis zu vier, werden 8 Sekunden lang gleichzeitig gemessen, ohne etwas zu speichern. Danach zeigt das Studio pro Person Spitzenpegel, Sprachpegel und Grundrauschen in dBFS und eine konkrete Empfehlung, zum Beispiel „Gain um etwa 6 dB erhöhen“.
+- **Countdown** von 3 oder 5 Sekunden vor dem Start. Ein erneuter Klick bricht ihn ab.
+- **Kapitelmarken während der Aufnahme**: Button **Kapitelmarke** oder **Strg + Umschalt + M**, auch per Stream Deck.
+- **Übersteuerungs-Zähler** pro Mikrofon und ein **Speicher-Wächter**. Er zeigt die verbleibende Aufnahmezeit auf dem Laufwerk und warnt rechtzeitig.
+
+### Schnitt & Export
+- **Kapitel** in der Werkzeugleiste: Marken am Abspielkopf setzen (Taste **M**), umbenennen, anspringen und löschen. Die Marken erscheinen als Fähnchen in der Timeline und wandern bei **Bereich schneiden** und **Wörter schneiden** mit.
+- Beim Export werden Kapitel in **MP3, M4A und MP4** eingebettet (Spotify, Apple Podcasts, YouTube und Podcast-Apps). **Kapitelliste kopieren** liefert die Zeitmarken für die Folgenbeschreibung.
+
+Das Update wird wie gewohnt über **Einstellungen → Nach Updates suchen** installiert. Projekte, Modelle und Einstellungen bleiben erhalten.
 
 ## Neu in 2.2
 

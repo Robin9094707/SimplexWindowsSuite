@@ -23,7 +23,7 @@ public sealed partial class StudioPage
         var box = new ComboBox { Header = header, HorizontalAlignment = HorizontalAlignment.Stretch };
         box.Items.Add(new ComboBoxItem { Content = "App-Einstellung verwenden", Tag = "" });
         foreach (var model in models)
-            box.Items.Add(new ComboBoxItem { Content = model.DisplayName + (model.IsInstalled ? "" : " (nicht installiert)"), Tag = model.FileName });
+            box.Items.Add(new ComboBoxItem { Content = model.ListName + (model.IsInstalled ? "" : " (nicht installiert)"), Tag = model.FileName });
         box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, selected)) ?? box.Items[0];
         return box;
     }
@@ -139,11 +139,12 @@ public sealed partial class StudioPage
                 WhisperModels.All.Where(WhisperModels.SuitableForLive), useFallback: project.LiveLocalModel == null);
             if (model == null)
             {
-                LiveState.Text = "Das lokale Modell fehlt. Installiere Tiny oder Base unter Einstellungen.";
+                LiveState.Text = "Das lokale Modell fehlt. Installiere Parakeet v3, Tiny oder Base unter Einstellungen.";
                 return;
             }
             local = new TranscriptionOptions { ModelPath = model.LocalPath, Language = AppSettings.Current.WhisperLanguage,
-                Threads = Math.Clamp(AppSettings.Current.WhisperThreads, 1, 2), Verbatim = false };
+                Threads = Math.Clamp(AppSettings.Current.WhisperThreads, 1, model.Engine == SpeechEngine.Parakeet ? 4 : 2), Verbatim = false,
+                UseVad = AppSettings.Current.WhisperVad };
             LiveState.Text = $"Lokal · {model.DisplayName} · kurze Sprechabschnitte";
         }
         bool realtime = project.LiveTranscriptMode == "realtime";
@@ -283,12 +284,13 @@ public sealed partial class StudioPage
         var options = new TranscriptionOptions
         {
             ModelPath = model?.LocalPath ?? "", Language = settings.WhisperLanguage, Threads = Math.Clamp(settings.WhisperThreads, 1, 4),
-            Verbatim = settings.WhisperVerbatim,
+            Verbatim = settings.WhisperVerbatim, UseVad = settings.WhisperVad,
         };
         using var cts = _finalSpeech = new CancellationTokenSource();
         CancelWork.Visibility = Visibility.Visible;
         try
         {
+            if (!cloud && settings.WhisperVad) await WhisperModels.EnsureVadAsync(cts.Token);
             string? key = cloud ? OpenAiKey.Require() : null;
             var cloudModel = PodcastOpenAi.FileModel(project.CloudTranscriptionModel).Id;
             foreach (var mic in mics)

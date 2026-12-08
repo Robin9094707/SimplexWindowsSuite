@@ -50,7 +50,7 @@ internal sealed class LivePodcastSpeech : ILivePodcastSpeech
         {
             try
             {
-                await using var model = local == null ? null : new SegmentedWhisper(local);
+                await using var model = local == null ? null : SpeechSession.Open(local);
                 await foreach (var chunk in _chunks.Reader.ReadAllAsync(_stop.Token))
                 {
                     var samples = new float[chunk.Length];

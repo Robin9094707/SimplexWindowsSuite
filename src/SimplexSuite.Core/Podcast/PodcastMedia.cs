@@ -95,30 +95,22 @@ public static class PodcastMedia
     public static async Task<Transcript> TranscribeAsync(string file, double duration, TranscriptionOptions options,
         IProgress<double>? progress, CancellationToken ct)
     {
-        // Begrenzte Audio-Batches halten den Arbeitsspeicher auch bei langen Aufnahmen klein.
-        const int batchSeconds = 120;
-        var result = new Transcript { Language = options.Language };
-        await using var model = new SegmentedWhisper(options);
-        for (double offset = 0; offset < duration; offset += batchSeconds)
+        // Begrenzte Audio-Blöcke halten den Arbeitsspeicher auch bei langen Aufnahmen klein;
+        // die Blockgrenzen liegen in Sprechpausen.
+        await using var model = SpeechSession.Open(options);
+        var result = await model.ProcessLongAsync(async (offset, length, token) =>
         {
-            double length = Math.Min(batchSeconds, duration - offset);
             var wav = AppPaths.NewTempFile(".wav");
             try
             {
                 await RunAsync(new[] { "-ss", TimeFormat.Inv(offset), "-i", file, "-t", TimeFormat.Inv(length), "-vn",
-                    "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav }, ct);
-                var part = await model.ProcessAsync(wav, ct);
-                foreach (var word in part.Words)
-                {
-                    if (word.Start >= length) continue;
-                    word.Start += offset;
-                    word.End = Math.Min(duration, word.End + offset);
-                    result.Words.Add(word);
-                }
-                progress?.Report(Math.Min(1, (offset + length) / duration));
+                    "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav }, token);
+                await using var stream = File.OpenRead(wav);
+                return SpeechSession.ReadWav16k(stream);
             }
             finally { TryDelete(wav); }
-        }
+        }, duration, progress, ct);
+        result.Language = options.Language;
         return result;
     }
 
@@ -166,63 +158,4 @@ public sealed record SpeakerLine(double Start, double End, string Speaker, strin
     public bool SegmentTiming { get; init; }
     public IReadOnlyList<TranscriptWord> Words { get; init; } = Array.Empty<TranscriptWord>();
     public string Display => $"[{TimeFormat.Format(Start, false)}] {Speaker}: {Text}";
-}
-
-public sealed class SegmentedWhisper : IAsyncDisposable
-{
-    private readonly TranscriptionOptions _options;
-    private readonly Whisper.net.WhisperFactory _factory;
-    private readonly Whisper.net.WhisperProcessor _processor;
-
-    public SegmentedWhisper(TranscriptionOptions options)
-    {
-        _options = options;
-        _factory = Whisper.net.WhisperFactory.FromPath(options.ModelPath);
-        try
-        {
-            _processor = _factory.CreateBuilder()
-                .WithLanguage(options.Language)
-                .WithThreads(Math.Clamp(options.Threads, 1, 6))
-                .WithTokenTimestamps()
-                .SplitOnWord()
-                .WithMaxSegmentLength(1)
-                .Build();
-        }
-        catch { _factory.Dispose(); throw; }
-    }
-
-    public async Task<Transcript> ProcessAsync(string wav, CancellationToken ct)
-    {
-        using var stream = File.OpenRead(wav);
-        return await ProcessAsync(stream, ct).ConfigureAwait(false);
-    }
-
-    public async Task<Transcript> ProcessAsync(Stream stream, CancellationToken ct)
-    {
-        var transcript = new Transcript { Language = _options.Language };
-        await foreach (var segment in _processor.ProcessAsync(stream, ct).ConfigureAwait(false))
-        {
-            var text = segment.Text.Trim();
-            if (text.Length == 0 || (text.StartsWith('[') && text.EndsWith(']'))) continue;
-            if (text.Length <= 2 && text.All(char.IsPunctuation) && transcript.Words.Count > 0)
-            {
-                transcript.Words[^1].Text += text;
-                continue;
-            }
-            transcript.Words.Add(new TranscriptWord
-            {
-                Text = text, Start = segment.Start.TotalSeconds,
-                End = Math.Max(segment.End.TotalSeconds, segment.Start.TotalSeconds + 0.05),
-                Probability = segment.Probability,
-            });
-        }
-        return transcript;
-    }
-
-    public ValueTask DisposeAsync()
-    {
-        _processor.Dispose();
-        _factory.Dispose();
-        return ValueTask.CompletedTask;
-    }
 }
