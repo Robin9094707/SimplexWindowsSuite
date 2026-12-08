@@ -57,6 +57,28 @@ public sealed partial class StudioPage
 
     private void Marker_Click(object sender, RoutedEventArgs e) => AddTakeMarker();
 
+    // Für Mini-Fenster und Infobereich
+    internal double RecordingSeconds => _capture is { } take ? _takeBase + take.Elapsed : 0;
+    internal string SpeakingSummary => SpeakingNow.Text;
+    internal string? WorkStatus => Busy ? StatusText.Text : null;
+    internal float PeakLevel
+    {
+        get
+        {
+            if (_capture is not { } take) return 0;
+            float peak = 0;
+            for (int i = 0; i < _rows.Count; i++) peak = Math.Max(peak, take.Peak(i));
+            return peak;
+        }
+    }
+
+    internal void AddMarkerFromBackground()
+    {
+        AddTakeMarker();
+        if (_capture != null && !_stopping)
+            App.MainWindow?.Background.Notify("Kapitelmarke gesetzt", $"Kapitel bei {TimeFormat.Format(RecordingSeconds, false)}");
+    }
+
     private void AddTakeMarker()
     {
         if (_capture is not { } take || _stopping) return;

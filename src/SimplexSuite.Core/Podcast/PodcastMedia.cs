@@ -92,8 +92,15 @@ public static class PodcastMedia
         return peaks.ToArray();
     }
 
+    public static Task<Transcript> TranscribeAsync(string file, double duration, TranscriptionOptions options,
+        IProgress<double>? progress, CancellationToken ct) => TranscribeAsync(file, duration, options, progress, ct, null, null, null);
+
+    /// <param name="resume">Zwischenstand einer abgebrochenen Transkription (z. B. nach einem Absturz).</param>
+    /// <param name="checkpoint">Wird nach jedem fertigen Block mit dem bisherigen Ergebnis aufgerufen.</param>
+    /// <param name="onText">Liefert jeden gerade erkannten Satzabschnitt für die Live-Anzeige.</param>
     public static async Task<Transcript> TranscribeAsync(string file, double duration, TranscriptionOptions options,
-        IProgress<double>? progress, CancellationToken ct)
+        IProgress<double>? progress, CancellationToken ct, TranscriptionCheckpoint? resume,
+        Action<TranscriptionCheckpoint>? checkpoint, Action<TranscriptionPiece>? onText)
     {
         // Begrenzte Audio-Blöcke halten den Arbeitsspeicher auch bei langen Aufnahmen klein;
         // die Blockgrenzen liegen in Sprechpausen.
@@ -109,7 +116,7 @@ public static class PodcastMedia
                 return SpeechSession.ReadWav16k(stream);
             }
             finally { TryDelete(wav); }
-        }, duration, progress, ct);
+        }, duration, progress, ct, resume: resume, checkpoint: checkpoint, onText: onText);
         result.Language = options.Language;
         return result;
     }

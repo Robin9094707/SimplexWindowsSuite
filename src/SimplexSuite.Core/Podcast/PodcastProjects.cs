@@ -28,6 +28,10 @@ public sealed class PodcastProject
     public string? SummaryMarkdown { get; set; }
     public string? LastLiveTranscript { get; set; }
     public DateTimeOffset Modified { get; set; }
+    /// <summary>Tags und Cover für den Export (MP3/MP4).</summary>
+    public EpisodeMetadata? Episode { get; set; }
+    /// <summary>Zuletzt exportierte Datei – wird in der Projektübersicht abgespielt.</summary>
+    public string? LastExport { get; set; }
     public VideoProject Timeline { get; set; } = new() { Width = 1280, Height = 720 };
 
     public Track TrackFor(string key, string name, TrackKind kind)
@@ -145,10 +149,7 @@ public sealed class PodcastProjects
                 using var stream = File.OpenRead(ProjectPath(id));
                 using var doc = JsonDocument.Parse(stream);
                 var node = doc.RootElement;
-                projects.Add(new PodcastProjectInfo(id, node.GetProperty("Name").GetString() ?? "Podcast",
-                    node.TryGetProperty("Host", out var host) ? host.GetString() ?? "" : "",
-                    node.GetProperty("Modified").GetDateTimeOffset(),
-                    node.TryGetProperty("FolderId", out var group) && group.ValueKind == JsonValueKind.String && group.TryGetGuid(out var folderId) ? folderId : null));
+                projects.Add(Summarize(id, node, ProjectDirectory(id)));
             }
             catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException)
             {
@@ -156,6 +157,67 @@ public sealed class PodcastProjects
             }
         }
         return projects.OrderByDescending(p => p.Modified).ToArray();
+    }
+
+    private static PodcastProjectInfo Summarize(Guid id, JsonElement node, string directory)
+    {
+        static string? Text(JsonElement parent, string name) =>
+            parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        double duration = 0;
+        bool transcribed = false;
+        int clips = 0;
+        bool video = false;
+        if (node.TryGetProperty("Timeline", out var timeline) && timeline.ValueKind == JsonValueKind.Object)
+        {
+            if (timeline.TryGetProperty("Tracks", out var tracks) && tracks.ValueKind == JsonValueKind.Array)
+                foreach (var track in tracks.EnumerateArray())
+                {
+                    if (!track.TryGetProperty("Clips", out var list) || list.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var clip in list.EnumerateArray())
+                    {
+                        clips++;
+                        double start = clip.TryGetProperty("Start", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetDouble() : 0;
+                        double length = clip.TryGetProperty("Duration", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetDouble() : 0;
+                        duration = Math.Max(duration, start + length);
+                    }
+                }
+            if (timeline.TryGetProperty("Media", out var media) && media.ValueKind == JsonValueKind.Array)
+                foreach (var item in media.EnumerateArray())
+                {
+                    if (item.TryGetProperty("PodcastTranscript", out var t) && t.ValueKind == JsonValueKind.Object) transcribed = true;
+                    if (item.TryGetProperty("HasVideo", out var v) && v.ValueKind == JsonValueKind.True) video = true;
+                }
+        }
+        var speakers = new List<string>();
+        int takes = 0;
+        if (node.TryGetProperty("Recordings", out var recordings) && recordings.ValueKind == JsonValueKind.Array)
+            foreach (var take in recordings.EnumerateArray())
+            {
+                takes++;
+                if (take.TryGetProperty("Microphones", out var mics) && mics.ValueKind == JsonValueKind.Array)
+                    foreach (var mic in mics.EnumerateArray())
+                        if (Text(mic, "Speaker") is { Length: > 0 } speaker && !speakers.Contains(speaker)) speakers.Add(speaker);
+            }
+        string? cover = null, episodeTitle = null;
+        int? episode = null;
+        if (node.TryGetProperty("Episode", out var meta) && meta.ValueKind == JsonValueKind.Object)
+        {
+            cover = Text(meta, "CoverPath");
+            if (cover != null && !Path.IsPathRooted(cover)) cover = Path.Combine(directory, cover);
+            episodeTitle = Text(meta, "Title");
+            if (meta.TryGetProperty("Episode", out var number) && number.ValueKind == JsonValueKind.Number) episode = number.GetInt32();
+        }
+        return new PodcastProjectInfo(id, Text(node, "Name") ?? "Podcast", Text(node, "Host") ?? "",
+            node.GetProperty("Modified").GetDateTimeOffset(),
+            node.TryGetProperty("FolderId", out var group) && group.ValueKind == JsonValueKind.String && group.TryGetGuid(out var folderId) ? folderId : null)
+        {
+            Duration = duration, Takes = takes, Clips = clips, Transcribed = transcribed, HasVideo = video,
+            HasSummary = !string.IsNullOrWhiteSpace(Text(node, "SummaryMarkdown")),
+            Speakers = speakers, CoverPath = cover != null && File.Exists(cover) ? cover : null,
+            LastExport = Text(node, "LastExport") is { } export && File.Exists(export) ? export : null,
+            EpisodeTitle = episodeTitle, EpisodeNumber = episode,
+            RecordingInterrupted = File.Exists(RecordingJournal.PathFor(directory)),
+        };
     }
 
     public PodcastProject Load(Guid id)
@@ -178,14 +240,11 @@ public sealed class PodcastProjects
     public int RebaseMedia(PodcastProject project)
     {
         int fixedPaths = 0;
-        var media = Path.Combine(ProjectDirectory(project.Id), "Medien");
         string? Fix(string? path)
         {
-            if (string.IsNullOrEmpty(path) || File.Exists(path)) return path;
-            var candidate = Path.Combine(media, Path.GetFileName(path.Replace('\\', Path.DirectorySeparatorChar)));
-            if (!File.Exists(candidate)) return path;
-            fixedPaths++;
-            return candidate;
+            var rebased = RebasePath(project.Id, path);
+            if (rebased != path) fixedPaths++;
+            return rebased;
         }
         foreach (var item in project.Timeline.Media)
         {
@@ -193,6 +252,14 @@ public sealed class PodcastProjects
             item.IsolatedPath = Fix(item.IsolatedPath);
         }
         return fixedPaths;
+    }
+
+    /// <summary>Sucht eine Projektdatei, deren gespeicherter Pfad nicht mehr existiert, im aktuellen Medienordner.</summary>
+    public string? RebasePath(Guid project, string? path)
+    {
+        if (string.IsNullOrEmpty(path) || File.Exists(path)) return path;
+        var candidate = Path.Combine(ProjectDirectory(project), "Medien", Path.GetFileName(path.Replace('\\', Path.DirectorySeparatorChar)));
+        return File.Exists(candidate) ? candidate : path;
     }
 
     private static PodcastProject ReadProject(string path, Guid id)
@@ -246,6 +313,19 @@ public sealed class PodcastProjects
 
 public sealed record PodcastProjectInfo(Guid Id, string Name, string Host, DateTimeOffset Modified, Guid? FolderId = null)
 {
+    public double Duration { get; init; }
+    public int Takes { get; init; }
+    public int Clips { get; init; }
+    public bool Transcribed { get; init; }
+    public bool HasSummary { get; init; }
+    public bool HasVideo { get; init; }
+    public IReadOnlyList<string> Speakers { get; init; } = Array.Empty<string>();
+    public string? CoverPath { get; init; }
+    public string? LastExport { get; init; }
+    public string? EpisodeTitle { get; init; }
+    public int? EpisodeNumber { get; init; }
+    public bool RecordingInterrupted { get; init; }
+
     public override string ToString() => string.IsNullOrWhiteSpace(Host) ? Name : $"{Name} · {Host}";
 }
 
@@ -269,6 +349,8 @@ public sealed class PodcastPreferences
     public int BitDepth { get; set; } = 24;
     /// <summary>Sekunden Countdown vor dem Aufnahmestart (0 = aus).</summary>
     public int Countdown { get; set; } = 3;
+    /// <summary>Sendungsvorlage: Podcastname, Cover, Genre … für alle neuen Exporte.</summary>
+    public EpisodeMetadata Show { get; set; } = new();
 
     [JsonIgnore] public HostProfile ActiveHost =>
         Hosts.FirstOrDefault(h => h.Id == HostId) ?? Hosts.First();

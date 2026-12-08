@@ -49,6 +49,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     public VideoPage()
     {
         InitializeComponent();
+        TranscriptionCard.ProjectFilter = () => _podcast?.Id;
         Timeline.ClipMenu = CreateClipMenu;
         Timeline.TrackMenu = CreateTrackMenu;
         Timeline.TrackDropped = MoveTrack;
@@ -96,6 +97,7 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     }
 
     public bool HasUnsavedChanges => _dirty;
+    internal string? BusyStatus => _busyCts != null ? $"{BusyText.Text} · {BusyBar.Value:0} %" : null;
     public void DiscardChanges() => _dirty = false;
 
     public void Dispose()
@@ -129,7 +131,13 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
     private void RestoreFrom(string json)
     {
         var sel = Timeline.SelectedClip?.Id;
+        // Transkripte, die während der Bearbeitung im Hintergrund fertig wurden, gehen durch Rückgängig nicht verloren.
+        var transcripts = _project.Media.Where(m => m.PodcastTranscript != null)
+            .ToDictionary(m => m.Id, m => (m.PodcastTranscript, m.TranscriptUsesSegments));
         _project = VideoProject.FromJson(json);
+        foreach (var media in _project.Media)
+            if (media.PodcastTranscript == null && transcripts.TryGetValue(media.Id, out var kept))
+                (media.PodcastTranscript, media.TranscriptUsesSegments) = kept;
         if (_podcast != null) _podcast.Timeline = _project;
         AttachCache();
         Timeline.Project = _project;

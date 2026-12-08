@@ -93,10 +93,26 @@ public sealed partial class VideoPage
             IsChecked = markerCount > 0, IsEnabled = markerCount > 0,
         };
         Place(chapters, 6, 0, 2);
+        var metadata = CreateMetadataEditor();
+        var tabs = new Pivot { Width = 520 };
+        tabs.Items.Add(new PivotItem { Header = "Format", Content = new ScrollViewer { Content = grid, MaxHeight = 520, Padding = new Thickness(0, 8, 12, 0) } });
+        if (metadata != null)
+            tabs.Items.Add(new PivotItem { Header = "Metadaten & Cover", Content = new ScrollViewer { Content = metadata, MaxHeight = 520, Padding = new Thickness(0, 8, 12, 0) } });
+        var tagHint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.ThemeBrush("TextFillColorSecondaryBrush") };
+        void UpdateTagHint()
+        {
+            if (formatBox.SelectedIndex < 0) return;
+            var probe = new ExportSettings { Container = Formats[formatBox.SelectedIndex].Container };
+            tagHint.Text = probe.SupportsCover ? "Titel, Podcastname, Folgennummer und Cover werden in die Datei geschrieben (Reiter „Metadaten & Cover“)."
+                : probe.Container is "wav" ? "WAV speichert keine Cover. Für Musikplayer MP3 oder M4A wählen." : "";
+        }
+        formatBox.SelectionChanged += (_, _) => UpdateTagHint();
+        UpdateTagHint();
+        Place(tagHint, 7, 0, 2);
         var dialog = new ContentDialog
         {
             Title = "Podcast exportieren",
-            Content = grid,
+            Content = tabs,
             PrimaryButtonText = "Exportieren …",
             CloseButtonText = "Abbrechen",
             DefaultButton = ContentDialogButton.Primary,
@@ -119,6 +135,7 @@ public sealed partial class VideoPage
             Artist = _podcast?.Host,
             ScaleFactor = scales[Math.Max(0, resBox.SelectedIndex)],
         };
+        if (metadata != null) ApplyMetadata(metadata, settings);
         if (chapters.IsChecked == true) settings.Chapters = _project.ChaptersFor(0, _project.Duration);
         var snapshot = _project.DeepClone();
         var started = DateTime.Now;
@@ -128,6 +145,11 @@ public sealed partial class VideoPage
             var took = DateTime.Now - started;
             Ui.Success("Export fertig", $"{Path.GetFileName(path)} in {took.TotalSeconds:0} s erstellt.");
             AppSettings.Current.AddRecent(path);
+            if (_podcast != null)
+            {
+                _podcast.LastExport = path;
+                FlushManagedProject();
+            }
         });
     }
 

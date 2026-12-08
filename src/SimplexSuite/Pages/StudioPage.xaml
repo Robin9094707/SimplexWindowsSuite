@@ -1,14 +1,17 @@
 <Page
     x:Class="SimplexSuite.Pages.StudioPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:SimplexSuite.Controls">
 
     <Grid RowSpacing="0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <controls:TranscriptionStatusCard x:Name="TranscriptionCard" Grid.Row="3" HorizontalAlignment="Left" MaxWidth="1400" Margin="20,0,36,12" />
         <Border x:Name="RecordingToolbar" Style="{StaticResource CardBorderStyle}" HorizontalAlignment="Left" MaxWidth="1400" Margin="20,12,36,0" Padding="16,12">
             <StackPanel Spacing="6">
                 <TextBlock x:Name="ActiveEpisodeTitle" Text="Aufnahmestudio" TextTrimming="CharacterEllipsis" Style="{StaticResource SubtitleTextBlockStyle}" />

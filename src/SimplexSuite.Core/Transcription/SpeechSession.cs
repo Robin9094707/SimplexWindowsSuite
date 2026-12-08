@@ -84,10 +84,17 @@ public abstract class SpeechSession : IAsyncDisposable
     /// </summary>
     /// <param name="read">Liest (Start, Länge) in Sekunden als 16-kHz-Mono.</param>
     public async Task<Transcript> ProcessLongAsync(Func<double, double, CancellationToken, Task<float[]>> read, double duration,
-        IProgress<double>? progress, CancellationToken ct, double batchSeconds = 300)
+        IProgress<double>? progress, CancellationToken ct, double batchSeconds = 300, TranscriptionCheckpoint? resume = null,
+        Action<TranscriptionCheckpoint>? checkpoint = null, Action<TranscriptionPiece>? onText = null)
     {
         var result = new Transcript { Language = Options.Language };
         double offset = 0;
+        if (resume != null && resume.Offset > 0 && resume.Offset < duration)
+        {
+            offset = resume.Offset;
+            result.Words.AddRange(resume.Words.Select(w => w.Clone()));
+            progress?.Report(Math.Min(1, offset / duration));
+        }
         while (offset < duration - 0.05)
         {
             double length = Math.Min(batchSeconds + 30, duration - offset);
@@ -97,7 +104,16 @@ public abstract class SpeechSession : IAsyncDisposable
             // Nur vollständig gelesene Abschnitte übernehmen; der Rest beginnt den nächsten Block.
             var taken = last ? chunks : chunks.Where(c => c.Start < batchSeconds && c.End < length - 0.3).ToArray();
             double consumed = last ? length : taken.Count < chunks.Count ? chunks[taken.Count].Start - 0.05 : Math.Min(batchSeconds, length);
-            var part = await ProcessRegionsAsync(samples, taken, ct, null).ConfigureAwait(false);
+            double batchStart = offset, batchEnd = offset + Math.Max(1, consumed);
+            var part = await ProcessRegionsAsync(samples, taken, ct, null, (region, words) =>
+            {
+                // Fortschritt innerhalb des Blocks: bis zum Ende des gerade erkannten Abschnitts.
+                double position = Math.Min(batchEnd, batchStart + region.End);
+                progress?.Report(Math.Min(1, position / duration));
+                if (onText != null && words.Count > 0)
+                    onText(new TranscriptionPiece(batchStart + region.Start, position,
+                        words.Select(w => new TranscriptWord { Start = w.Start + batchStart, End = w.End + batchStart, Text = w.Text, Probability = w.Probability }).ToArray()));
+            }).ConfigureAwait(false);
             foreach (var word in part.Words)
             {
                 word.Start += offset;
@@ -106,12 +122,17 @@ public abstract class SpeechSession : IAsyncDisposable
             }
             offset += Math.Max(1, consumed);
             progress?.Report(Math.Min(1, offset / duration));
+            if (!last && checkpoint != null)
+                checkpoint(new TranscriptionCheckpoint { Offset = offset, Words = result.Words.Select(w => w.Clone()).ToList() });
         }
         return result;
     }
 
-    public async Task<Transcript> ProcessRegionsAsync(float[] samples, IReadOnlyList<SpeechRegion> regions, CancellationToken ct,
-        IProgress<double>? progress)
+    public Task<Transcript> ProcessRegionsAsync(float[] samples, IReadOnlyList<SpeechRegion> regions, CancellationToken ct,
+        IProgress<double>? progress) => ProcessRegionsAsync(samples, regions, ct, progress, null);
+
+    private async Task<Transcript> ProcessRegionsAsync(float[] samples, IReadOnlyList<SpeechRegion> regions, CancellationToken ct,
+        IProgress<double>? progress, Action<SpeechRegion, IReadOnlyList<TranscriptWord>>? regionDone)
     {
         var transcript = new Transcript { Language = Options.Language };
         double total = regions.Sum(r => r.Length), done = 0;
@@ -123,6 +144,7 @@ public abstract class SpeechSession : IAsyncDisposable
             if (end - start < Rate / 10) continue;
             var part = samples.AsMemory(start, end - start);
             var words = await RecognizeAsync(part, ct).ConfigureAwait(false);
+            int first = transcript.Words.Count;
             foreach (var word in words)
             {
                 word.Start = Math.Min(region.End, word.Start + region.Start);
@@ -136,6 +158,7 @@ public abstract class SpeechSession : IAsyncDisposable
             }
             done += region.Length;
             progress?.Report(total <= 0 ? 1 : done / total);
+            regionDone?.Invoke(region, transcript.Words.Skip(first).ToArray());
         }
         progress?.Report(1);
         return transcript;

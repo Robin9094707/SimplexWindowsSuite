@@ -67,6 +67,7 @@ public sealed partial class StudioPage : Page, IDisposable
                 catch (Exception ex) { App.MainWindow?.ShowError("Letztes Projekt", ex.Message); }
             }
             RefreshProjectList();
+            await RecoverAfterCrashAsync();
             PodcastBackupService.RunDailyIfDue(Store);
             _keys = new StreamDeckKeys(App.MainWindow!.Hwnd, TriggerSound);
             BuildSounds();
@@ -80,7 +81,7 @@ public sealed partial class StudioPage : Page, IDisposable
     {
         double width = Math.Max(0, Math.Min(1440, e.NewSize.Width - 16));
         StudioContent.Width = width;
-        RecordingToolbar.Width = LivePanel.Width = Math.Max(0, width - 40);
+        RecordingToolbar.Width = LivePanel.Width = TranscriptionCard.Width = Math.Max(0, width - 40);
         bool stacked = width < 890;
         CameraColumn.Width = stacked || Recording || _stopping ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
         Grid.SetColumn(CameraCard, stacked ? 0 : 1);
@@ -124,6 +125,7 @@ public sealed partial class StudioPage : Page, IDisposable
         {
             TickLiveSpeech(take.Elapsed);
             TickDisk(take);
+            if (DateTime.UtcNow >= _nextJournal) WriteJournal(take);
             ClockText.Text = TimeFormat.Format(_takeBase + take.Elapsed, false);
             var active = new List<string>();
             for (int i = 0; i < _rows.Count; i++)
@@ -388,6 +390,9 @@ public sealed partial class StudioPage : Page, IDisposable
         SavePreferences();
     }
 
+    internal PodcastPreferences Preferences => _settings;
+    internal void SaveStudioPreferences() => SavePreferences();
+
     private void SavePreferences()
     {
         try { Store.SavePreferences(_settings); }
@@ -426,7 +431,7 @@ public sealed partial class StudioPage : Page, IDisposable
         catch (Exception ex) { Ui.Error("Podcast öffnen", ex); RefreshProjectList(); }
     }
 
-    private async Task<bool> CreateAsync()
+    internal async Task<bool> CreateAsync()
     {
         string? name = (await Ui.InputAsync("Neuer Podcast", "Titel der Folge"))?.Trim();
         if (string.IsNullOrEmpty(name)) return false;
@@ -451,7 +456,7 @@ public sealed partial class StudioPage : Page, IDisposable
         catch (Exception ex) { Ui.Error("Podcast anlegen", ex); }
     }
 
-    private async Task RenameProjectAsync(Guid id)
+    internal async Task RenameProjectAsync(Guid id)
     {
         var project = Project?.Id == id ? Project : Store.Load(id);
         string? name = (await Ui.InputAsync("Podcast umbenennen", "Titel der Folge", project.Name))?.Trim();
@@ -466,7 +471,7 @@ public sealed partial class StudioPage : Page, IDisposable
         catch (Exception ex) { project.Name = previous; Ui.Error("Podcast umbenennen", ex); }
     }
 
-    private async Task DeleteProjectAsync(Guid id)
+    internal async Task DeleteProjectAsync(Guid id)
     {
         var project = Project?.Id == id ? Project : Store.Load(id);
         if (!await Ui.ConfirmAsync("Podcast löschen?", $"„{project.Name}“ wird zusammen mit seinen Aufnahmen in „Gelöschte Projekte“ verschoben.", "Löschen")) return;
@@ -487,7 +492,7 @@ public sealed partial class StudioPage : Page, IDisposable
 
     private void Folder_Click(object sender, RoutedEventArgs e) => OpenProjectDirectory();
 
-    private void OpenProjectDirectory()
+    internal void OpenProjectDirectory()
     {
         var folder = Project == null ? Store.Root : Store.ProjectDirectory(Project.Id);
         Directory.CreateDirectory(folder);
@@ -602,6 +607,7 @@ public sealed partial class StudioPage : Page, IDisposable
                 throw;
             }
             _capture = take;
+            WriteJournal(take);
             UpdateControls();
             StudioViewport.ChangeView(null, 0, null, true);
             StatusText.Text = RecordingStatus(take);
@@ -652,6 +658,7 @@ public sealed partial class StudioPage : Page, IDisposable
             if (recording.Seconds > 0) project.Recordings.Add(recording);
             try { Store.Save(project); }
             catch { project.Recordings.Remove(recording); project.Timeline = previous; throw; }
+            RecordingJournal.Delete(Store.ProjectDirectory(project.Id));
             if (_settings.ReduceBleed && mics.Count > 1)
             {
                 StatusText.Text = "Übersprechen wird reduziert …";

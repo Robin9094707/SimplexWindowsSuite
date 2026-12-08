@@ -48,6 +48,40 @@ public sealed partial class MainWindow : Window
             }
         };
         Closed += OnClosed;
+        Services.TranscriptionJobs.Init(DispatcherQueue);
+        Background = new Services.BackgroundMode(this);
+    }
+
+    /// <summary>Infobereich und Mini-Fenster, wenn das Studio im Hintergrund weiterarbeitet.</summary>
+    internal Services.BackgroundMode Background { get; }
+    internal VideoPage? Editor => _pages.TryGetValue("editor", out var page) ? page as VideoPage : null;
+
+    /// <summary>Hintergrundarbeit ist fertig, das Fenster war geschlossen: Programm beenden.</summary>
+    internal void ExitFromBackground()
+    {
+        if (Studio.Recording || Studio.Busy) return;
+        Editor?.FlushManagedProject();
+        _canClose = true;
+        Close();
+    }
+
+    /// <summary>„Beenden“ aus dem Infobereich: Aufnahme sichern, Transkription später fortsetzen.</summary>
+    internal async Task ConfirmExitAsync()
+    {
+        bool transcribing = Services.TranscriptionJobs.IsRunning;
+        string message = Studio.Recording
+            ? "Die Aufnahme wird jetzt gespeichert und das Studio beendet."
+            : transcribing ? "Die Transkription wird angehalten und beim nächsten Start an derselben Stelle fortgesetzt." : "Das Studio wird beendet.";
+        if (!await Ui.ConfirmAsync("Studio beenden?", message, "Beenden")) return;
+        if (Studio.Recording && !await Studio.FinishRecordingAsync()) return;
+        if (Editor is { Busy: true })
+        {
+            ShowMessage("Vorgang läuft", "Warte, bis der Export fertig ist, oder brich ihn im Schnitt ab.", InfoBarSeverity.Informational);
+            return;
+        }
+        Editor?.FlushManagedProject();
+        _canClose = true;
+        Close();
     }
 
     internal async Task CheckStudioLayoutAsync(string report)
@@ -74,26 +108,22 @@ public sealed partial class MainWindow : Window
     {
         if (!_canClose)
         {
-            if (Studio.Busy || _pages.TryGetValue("editor", out var editor) && editor is VideoPage { Busy: true })
+            if (Background.HasWork)
             {
+                // Aufnahme, Export oder Transkription laufen weiter – im Infobereich mit Mini-Fenster.
                 args.Handled = true;
-                ShowMessage("Vorgang läuft", "Warte, bis der Vorgang fertig ist oder brich ihn im Studio ab.", InfoBarSeverity.Informational);
+                Editor?.FlushManagedProject();
+                Background.HideToTray();
                 return;
             }
-            if (Studio.Recording)
-            {
-                args.Handled = true;
-                if (!await Ui.ConfirmAsync("Aufnahme beenden?", "Die aktuelle Aufnahme wird gespeichert und das Studio geschlossen.", "Speichern und schließen")) return;
-                if (await Studio.FinishRecordingAsync()) { _canClose = true; Close(); }
-                return;
-            }
-            if (_pages.TryGetValue("editor", out editor) && editor is VideoPage { HasUnsavedChanges: true } pending)
+            if (_pages.TryGetValue("editor", out var editor) && editor is VideoPage { HasUnsavedChanges: true } pending)
             {
                 args.Handled = true;
                 if (pending.FlushManagedProject()) { _canClose = true; Close(); }
                 return;
             }
         }
+        Background.Dispose();
         foreach (var page in _pages.Values) (page as IDisposable)?.Dispose();
         AppPaths.CleanupTemp();
     }
@@ -131,6 +161,7 @@ public sealed partial class MainWindow : Window
     internal void SetStudioNavigationEnabled(bool enabled)
     {
         EditorNav.IsEnabled = enabled && _pages.TryGetValue("studio", out var page) && page is StudioPage { Project: not null };
+        ProjectsNav.IsEnabled = enabled;
         if (NavView.SettingsItem is NavigationViewItem settings) settings.IsEnabled = enabled;
     }
 
@@ -192,7 +223,7 @@ public sealed partial class MainWindow : Window
             tag = "studio";
         if (tag == "editor" && (!_pages.TryGetValue("studio", out current) || current is not StudioPage { Project: not null }))
             tag = "studio";
-        if (tag is not ("studio" or "editor" or "settings")) tag = "studio";
+        if (tag is not ("studio" or "editor" or "settings" or "projects")) tag = "studio";
         if (ContentFrame.Content is VideoPage oldEditor && tag != "editor" && !oldEditor.Suspend())
         {
             if (!ReferenceEquals(NavView.SelectedItem, EditorNav)) NavView.SelectedItem = EditorNav;
@@ -204,6 +235,7 @@ public sealed partial class MainWindow : Window
             {
                 "editor" => new VideoPage(),
                 "settings" => new SettingsPage(),
+                "projects" => new ProjectsPage(),
                 _ => new StudioPage(),
             };
             _pages[tag] = page;
@@ -211,7 +243,7 @@ public sealed partial class MainWindow : Window
         }
         if (page is VideoPage editor) editor.OpenManaged(Studio.Project!, Studio.Store);
         if (!ReferenceEquals(ContentFrame.Content, page)) ContentFrame.Content = page;
-        var item = tag == "settings" ? NavView.SettingsItem : tag == "editor" ? EditorNav : StudioNav;
+        var item = tag == "settings" ? NavView.SettingsItem : tag == "editor" ? EditorNav : tag == "projects" ? ProjectsNav : StudioNav;
         if (!ReferenceEquals(NavView.SelectedItem, item)) NavView.SelectedItem = item;
     }
 

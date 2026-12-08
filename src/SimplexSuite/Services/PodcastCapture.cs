@@ -107,6 +107,16 @@ internal sealed class PodcastCapture
                 : "Wähle mindestens ein Mikrofon oder eine Kamera aus.");
     }
 
+    /// <summary>Absturzsicherung: welche Dateien gerade beschrieben werden und wo sie im Take beginnen.</summary>
+    public RecordingJournal Journal(Guid project, double takeBase, bool voiceClarity, IEnumerable<double> markers) => new()
+    {
+        ProjectId = project, TakeId = Id, TakeBase = takeBase, VoiceClarity = voiceClarity, Elapsed = Elapsed,
+        Markers = markers.ToList(),
+        Files = _mics.Select(m => new JournalFile { Key = "mic:" + m.DeviceId, Name = m.Name, Path = m.FilePath, Voice = true, Offset = m.Offset, Device = m.DeviceName })
+            .Concat(_cameras.Select(c => new JournalFile { Key = $"cam:{c.Slot}", Name = c.Name, Path = c.FilePath, Offset = c.Offset }))
+            .ToList(),
+    };
+
     public async Task<IReadOnlyList<CapturedMedia>> StopAsync()
     {
         var tracks = new List<CapturedMedia>();
@@ -227,6 +237,10 @@ internal sealed class PodcastCapture
         public bool Failed => _failed;
         public int Slot { get; }
         public string Name { get; }
+        public string FilePath => _path;
+        public string DeviceId => _deviceId;
+        public string DeviceName { get; }
+        public double Offset => _offset;
 
         public MicCapture(int slot, MicrophoneSlot settings, MMDevice device, string path, Stopwatch clock, ILivePodcastSpeech? live,
             double? durationLimit, int bitDepth)
@@ -241,6 +255,7 @@ internal sealed class PodcastCapture
             _clock = clock;
             _path = path;
             _deviceId = device.ID;
+            DeviceName = device.FriendlyName;
             Slot = slot;
             Name = settings.Name;
             _muted = settings.Muted;
@@ -267,9 +282,9 @@ internal sealed class PodcastCapture
             if (_float) StoreFloat(packet);
             else StorePcm16(packet);
             // Die WAV-Längenfelder regelmäßig auf Platte schreiben, damit auch ein abgebrochener Take lesbar bleibt.
-            if (_bytes / (_fileFormat.AverageBytesPerSecond * 5L) != _lastFlush)
+            if (_bytes / (_fileFormat.AverageBytesPerSecond * 2L) != _lastFlush)
             {
-                _lastFlush = _bytes / (_fileFormat.AverageBytesPerSecond * 5L);
+                _lastFlush = _bytes / (_fileFormat.AverageBytesPerSecond * 2L);
                 _writer.Flush();
             }
         }
@@ -380,6 +395,10 @@ internal sealed class PodcastCapture
         private readonly StudioDevice _camera;
         private double _offset = -1;
         public bool Failed => _proc.HasExited;
+        public string FilePath => _path;
+        public int Slot => _slot;
+        public string Name => _camera.Name;
+        public double Offset => _offset < 0 ? -1 : Math.Max(_offset, _launch);
 
         public CameraCapture(int slot, StudioDevice camera, string path, Stopwatch clock, bool highQuality)
         {

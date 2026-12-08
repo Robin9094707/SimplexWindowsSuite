@@ -281,34 +281,21 @@ public sealed partial class StudioPage
             App.MainWindow?.ShowError("Lokales Transkript", "Installiere das gewählte Whisper-Modell in den Einstellungen. Die Aufnahme ist gespeichert.");
             return;
         }
-        var options = new TranscriptionOptions
+        // Läuft im Hintergrund weiter: Studio und Schnitt sind sofort wieder frei.
+        var job = new TranscriptionJob
         {
-            ModelPath = model?.LocalPath ?? "", Language = settings.WhisperLanguage, Threads = Math.Clamp(settings.WhisperThreads, 1, 4),
-            Verbatim = settings.WhisperVerbatim, UseVad = settings.WhisperVad,
+            ProjectId = project.Id, ProjectName = project.Name, Cloud = cloud,
+            CloudModel = PodcastOpenAi.FileModel(project.CloudTranscriptionModel).Id,
+            ModelPath = model?.LocalPath ?? "", ModelName = model?.ListName ?? "", Language = settings.WhisperLanguage,
+            Threads = Math.Clamp(settings.WhisperThreads, 1, 6), Verbatim = settings.WhisperVerbatim, UseVad = settings.WhisperVad,
         };
-        using var cts = _finalSpeech = new CancellationTokenSource();
-        CancelWork.Visibility = Visibility.Visible;
-        try
-        {
-            if (!cloud && settings.WhisperVad) await WhisperModels.EnsureVadAsync(cts.Token);
-            string? key = cloud ? OpenAiKey.Require() : null;
-            var cloudModel = PodcastOpenAi.FileModel(project.CloudTranscriptionModel).Id;
-            foreach (var mic in mics)
+        foreach (var mic in mics)
+            job.Items.Add(new TranscriptionJobItem
             {
-                var media = mic.Media;
-                string prefix = $"{(cloud ? "OpenAI" : "Lokal")} · {media.Speaker}";
-                var progress = new Progress<double>(value => StatusText.Text = $"{prefix} · {value:P0}");
-                StatusText.Text = prefix;
-                var input = media.IsolatedPath ?? media.Path;
-                media.PodcastTranscript = cloud
-                    ? await PodcastOpenAi.TranscribeRecordingAsync(key!, cloudModel, input, media.Duration, options.Language, progress, cts.Token)
-                    : await Task.Run(() => PodcastMedia.TranscribeAsync(input, media.Duration, options, progress, cts.Token), cts.Token);
-                media.TranscriptUsesSegments = cloud && cloudModel != "whisper-1";
-                Store.Save(project);
-            }
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-        catch (Exception ex) { App.MainWindow?.ShowError("Transkript", ex.Message); }
-        finally { _finalSpeech = null; CancelWork.Visibility = Visibility.Collapsed; }
+                MediaId = mic.Media.Id, Name = mic.Media.Speaker ?? mic.Media.Name, Duration = mic.Media.Duration,
+                Input = mic.Media.IsolatedPath is { } isolated && File.Exists(isolated) ? isolated : mic.Media.Path,
+            });
+        TranscriptionJobs.Enqueue(job);
+        await Task.CompletedTask;
     }
 }

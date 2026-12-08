@@ -13,6 +13,11 @@ public partial class App : Application
         InitializeComponent();
         UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += (_, e) => e.SetObserved();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            try { File.AppendAllText(Path.Combine(AppPaths.DataRoot, "error.log"), $"[{DateTime.Now:u}] ABSTURZ {e.ExceptionObject}\n\n"); }
+            catch { }
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -25,9 +30,22 @@ public partial class App : Application
             catch (ArgumentException) { }
         }
         _instance = new Mutex(true, @"Local\LebenshilfePodcastStudio", out bool firstInstance);
-        if (!firstInstance) { Exit(); return; }
+        var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LebenshilfePodcastStudio.Show");
+        if (!firstInstance)
+        {
+            // Läuft schon (evtl. im Infobereich): das vorhandene Fenster nach vorne holen.
+            show.Set();
+            Exit();
+            return;
+        }
         MainWindow = new MainWindow();
         MainWindow.Activate();
+        var window = MainWindow;
+        new Thread(() =>
+        {
+            while (show.WaitOne())
+                window.DispatcherQueue.TryEnqueue(() => window.Background.Restore());
+        }) { IsBackground = true, Name = "Zweiter Start" }.Start();
         if (Environment.GetEnvironmentVariable("PODCAST_LAYOUT_REPORT") is { Length: > 0 } report)
             _ = MainWindow.CheckStudioLayoutAsync(report);
         var args2 = Environment.GetCommandLineArgs().Skip(1).ToList();

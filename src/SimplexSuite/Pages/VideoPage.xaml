@@ -41,6 +41,9 @@
             <AppBarButton Label="Bereich schneiden" Click="CutRange_Click" ToolTipService.ToolTip="Bereich aus allen Spuren schneiden und Lücke schließen">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8C6;" /></AppBarButton.Icon>
             </AppBarButton>
+            <AppBarButton Label="Pausen &amp; Füllwörter" Click="Cleanup_Click" ToolTipService.ToolTip="Lange Pausen kürzen und äh/ähm entfernen – anhand des Transkripts">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE8F7;" /></AppBarButton.Icon>
+            </AppBarButton>
             <AppBarButton Label="Kapitel" Click="Chapters_Click" ToolTipService.ToolTip="Kapitelmarken bearbeiten · M setzt eine Marke am Abspielkopf">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE7C1;" /></AppBarButton.Icon>
             </AppBarButton>
@@ -89,6 +92,9 @@
                     <AppBarButton.Icon><FontIcon Glyph="&#xE738;" /></AppBarButton.Icon>
                 </AppBarButton>
                 <AppBarSeparator />
+                <AppBarButton Label="Metadaten &amp; Cover …" Click="EditMetadata_Click">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE8B9;" /></AppBarButton.Icon>
+                </AppBarButton>
                 <AppBarButton Label="Untertitel als SRT speichern …" Click="ExportSrt_Click">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE792;" /></AppBarButton.Icon>
                 </AppBarButton>
@@ -266,13 +272,16 @@
             <controls:TimelineView x:Name="Timeline" />
         </Border>
 
-        <Grid Grid.Row="5" MinHeight="32">
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <StackPanel x:Name="BusyPanel" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-                <TextBlock x:Name="BusyText" VerticalAlignment="Center" />
-                <ProgressBar x:Name="BusyBar" Width="240" Maximum="100" VerticalAlignment="Center" />
-                <Button Content="Abbrechen" Click="CancelBusy_Click" />
-            </StackPanel>
-        </Grid>
+        <StackPanel Grid.Row="5" Spacing="6">
+            <controls:TranscriptionStatusCard x:Name="TranscriptionCard" Margin="0,6,0,0" />
+            <Grid MinHeight="32">
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel x:Name="BusyPanel" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                    <TextBlock x:Name="BusyText" VerticalAlignment="Center" />
+                    <ProgressBar x:Name="BusyBar" Width="240" Maximum="100" VerticalAlignment="Center" />
+                    <Button Content="Abbrechen" Click="CancelBusy_Click" />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
     </Grid>
 </Page>

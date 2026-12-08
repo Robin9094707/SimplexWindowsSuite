@@ -85,7 +85,7 @@ public sealed partial class StudioPage
         }
     }
 
-    private bool OpenProject(Guid id)
+    internal bool OpenProject(Guid id)
     {
         if (Recording || Busy) return false;
         if (Project?.Id != id) Project = Store.Load(id);
@@ -135,7 +135,7 @@ public sealed partial class StudioPage
         FolderBox.SelectedItem = FolderBox.Items.OfType<ProjectFilter>().First(f => f.Folder == updated.Id);
     }
 
-    private async Task MoveProjectAsync(Guid id)
+    internal async Task MoveProjectAsync(Guid id)
     {
         var project = Project?.Id == id ? Project : Store.Load(id);
         var folders = new[] { new ProjectFilter(null, "Ohne Ordner") }

@@ -144,34 +144,37 @@ public sealed partial class VideoPage
             .Select(c => (Media: _project.FindMedia(c.MediaId), c.UseIsolation))
             .Where(s => s.Media?.HasAudio == true && File.Exists(s.Media.Path)).ToArray();
         if (sources.Length == 0) { await Ui.InfoAsync("Transkript", "Für diese Auswahl gibt es keine lesbare Audiodatei."); return; }
-        var options = new TranscriptionOptions
+        if (_podcast == null) return;
+        var job = new TranscriptionJob
         {
-            ModelPath = model?.LocalPath ?? "", Language = settings.WhisperLanguage,
+            ProjectId = _podcast.Id, ProjectName = _podcast.Name, Cloud = cloud, CloudModel = cloudModel,
+            ModelPath = model?.LocalPath ?? "", ModelName = model?.ListName ?? "", Language = settings.WhisperLanguage,
             Threads = Math.Clamp(settings.WhisperThreads, 1, 6), Verbatim = settings.WhisperVerbatim, UseVad = settings.WhisperVad,
         };
-        bool complete = false;
-        await RunBusyAsync("Transkribiere Audiospuren", async (progress, ct) =>
+        foreach (var (source, useIsolation) in sources)
         {
-            for (int i = 0; i < sources.Length; i++)
+            var media = source!;
+            job.Items.Add(new TranscriptionJobItem
             {
-                var (source, useIsolation) = sources[i];
-                var media = source!;
-                var input = useIsolation && media.IsolatedPath is { } isolated && File.Exists(isolated) ? isolated : media.Path;
-                int finished = i;
-                var step = new Progress<double>(value => progress.Report((finished + value) / sources.Length));
-                media.PodcastTranscript = cloud
-                    ? await PodcastOpenAi.TranscribeRecordingAsync(key!, cloudModel, input, media.Duration, options.Language, step, ct)
-                    : await Task.Run(() => PodcastMedia.TranscribeAsync(input, media.Duration, options, step, ct), ct);
-                media.TranscriptUsesSegments = cloud && cloudModel != "whisper-1";
-                if (!FlushManagedProject()) throw new IOException("Das Transkript konnte nicht im Projekt gespeichert werden.");
-            }
-            complete = true;
-        });
-        if (complete)
-        {
-            SetOverview(true);
-            RefreshTranscriptPane();
+                MediaId = media.Id, Duration = media.Duration,
+                Name = media.Speaker ?? _project.Tracks.FirstOrDefault(t => t.Clips.Any(c => c.MediaId == media.Id))?.Name ?? media.Name,
+                Input = useIsolation && media.IsolatedPath is { } isolated && File.Exists(isolated) ? isolated : media.Path,
+            });
         }
+        TranscriptionJobs.Enqueue(job);
+        if (!FlushManagedProject()) return;
+        StatusText.Text = "Transkription läuft im Hintergrund – du kannst normal weiterschneiden.";
+    }
+
+    /// <summary>Zeigt der Editor gerade dieses Projekt?</summary>
+    internal bool Shows(PodcastProject project) => ReferenceEquals(_podcast, project);
+
+    /// <summary>Ein Hintergrund-Transkript wurde ins offene Projekt geschrieben.</summary>
+    internal void TranscriptArrived()
+    {
+        if (_podcast != null) _podcast.Timeline = _project;
+        FlushManagedProject();
+        RefreshTranscriptPane();
     }
 
     private async Task ViewTranscriptAsync(Track? selected)

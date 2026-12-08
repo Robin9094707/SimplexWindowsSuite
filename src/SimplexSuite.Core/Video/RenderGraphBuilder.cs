@@ -45,6 +45,11 @@ public sealed class ExportSettings
     public string? Artist { get; set; }
     /// <summary>Kapitel relativ zum Exportbeginn.</summary>
     public List<(double Time, string Title)> Chapters { get; set; } = new();
+    /// <summary>Weitere Tags (FFmpeg-Schlüssel wie album, genre, date, track, comment, copyright).</summary>
+    public Dictionary<string, string> Metadata { get; set; } = new();
+    /// <summary>Quadratisches JPEG/PNG als Cover für Musikplayer und Podcast-Apps.</summary>
+    public string? CoverPath { get; set; }
+    public bool SupportsCover => Container is "mp3" or "m4a" or "mp4" or "mov" or "flac";
     public bool SupportsChapters => Container is "mp3" or "m4a" or "mp4" or "mov" or "mkv" or "flac";
     public bool IsAudioOnly => Container is "mp3" or "wav" or "m4a" or "flac";
 }
@@ -330,6 +335,12 @@ public static class RenderGraphBuilder
             chapterInput = g.InputArgs.Count(arg => arg == "-i");
             a.AddRange(new[] { "-f", "ffmetadata", "-i", meta });
         }
+        int coverInput = -1;
+        if (e.SupportsCover && !string.IsNullOrEmpty(e.CoverPath) && File.Exists(e.CoverPath))
+        {
+            coverInput = a.Count(arg => arg == "-i");
+            a.AddRange(new[] { "-i", e.CoverPath });
+        }
         string fcx = g.FilterComplex;
         string? vLabel = g.VideoLabel;
         if (e.Container == "gif" && vLabel != null)
@@ -350,6 +361,12 @@ public static class RenderGraphBuilder
         if (!e.IsAudioOnly && vLabel != null) { a.Add("-map"); a.Add($"[{vLabel}]"); }
         if (e.Container != "gif" && audioLabel != null) { a.Add("-map"); a.Add($"[{audioLabel}]"); }
         if (chapterInput >= 0) a.AddRange(new[] { "-map_chapters", chapterInput.ToString(CultureInfo.InvariantCulture) });
+        int coverStream = -1;
+        if (coverInput >= 0)
+        {
+            coverStream = !e.IsAudioOnly && vLabel != null ? 1 : 0;
+            a.AddRange(new[] { "-map", coverInput.ToString(CultureInfo.InvariantCulture) + ":v:0" });
+        }
 
         switch (e.Container)
         {
@@ -366,8 +383,19 @@ public static class RenderGraphBuilder
                 if (e.Container is "mp4" or "mov") a.AddRange(new[] { "-movflags", "+faststart" });
                 break;
         }
-        if (!string.IsNullOrWhiteSpace(e.Title)) a.AddRange(new[] { "-metadata", $"title={e.Title}" });
-        if (!string.IsNullOrWhiteSpace(e.Artist)) a.AddRange(new[] { "-metadata", $"artist={e.Artist}" });
+        if (coverStream >= 0)
+        {
+            string s = coverStream.ToString(CultureInfo.InvariantCulture);
+            a.AddRange(new[] { $"-c:v:{s}", "copy", $"-disposition:v:{s}", "attached_pic",
+                $"-metadata:s:v:{s}", "title=Album cover", $"-metadata:s:v:{s}", "comment=Cover (front)" });
+        }
+        var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(e.Title)) tags["title"] = e.Title;
+        if (!string.IsNullOrWhiteSpace(e.Artist)) tags["artist"] = e.Artist;
+        foreach (var (key, value) in e.Metadata)
+            if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)) tags[key.Trim()] = value.Trim();
+        foreach (var (key, value) in tags)
+            a.AddRange(new[] { "-metadata", $"{key}={value.Replace("\r", "").Replace("\n", e.Container == "mp3" ? " " : "\n")}" });
         a.AddRange(new[] { "-t", F(g.Duration), output });
         return a;
     }

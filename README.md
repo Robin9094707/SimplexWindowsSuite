@@ -56,6 +56,31 @@ Für OpenAI den Schlüssel unter **Einstellungen** hinterlegen und die Folge fre
 
 Einzelne Whisper-Modelle lassen sich in den Einstellungen entfernen und erneut laden. Heruntergeladene MB und MB/s stehen neben dem Fortschrittsbalken. Projekt- und Transkriptdateien bleiben beim Update am bisherigen Speicherort.
 
+## Neu in 2.5
+
+- **Transkription mit Live-Fortschritt**: Prozent, Restzeit, Tempo (z. B. „4,2× schneller als Echtzeit“), aktuelle Spur und die gerade erkannten Sätze mit Zeitstempel.
+- **Transkription im Hintergrund**: Im Schnitt läuft die Transkription nebenher, man kann weiter bearbeiten. Mehrere Aufträge werden nacheinander abgearbeitet. Auch die Endfassung nach einer Aufnahme blockiert das Studio nicht mehr.
+- **Im Infobereich weiterlaufen**: Wird das Fenster während einer Aufnahme, Transkription oder eines Exports geschlossen, läuft alles weiter.
+  - Ein Symbol neben der Uhr führt zurück ins Studio.
+  - Ein kleines Bild-in-Bild-Fenster bleibt immer im Vordergrund. Es zeigt Aufnahmezeit, Pegel, wer gerade spricht und den Transkriptionsfortschritt.
+  - Dort gibt es „Stoppen & speichern“ und „Kapitelmarke“.
+  - Ist alles fertig, beendet sich das Programm von selbst.
+- **Absturzsicherung**:
+  - Während der Aufnahme schreibt das Studio ein Protokoll. Die WAV-Dateien werden alle 2 Sekunden gesichert.
+  - Endet das Programm unerwartet (Absturz, Task-Manager, Stromausfall), wird die Aufnahme beim nächsten Start repariert und automatisch in die Timeline übernommen.
+  - Lokale Transkriptionen setzen an der unterbrochenen Stelle fort.
+- **Metadaten & Cover beim Export**:
+  - Unterstützte Angaben: Titel, Folgen- und Staffelnummer, Podcastname, Sprecher, Genre, Jahr, Beschreibung, Copyright, Herausgeber und Webseite.
+  - Wird als ID3-Tags in MP3 bzw. als MP4-Metadaten in MP4/M4A geschrieben, Kapitel inklusive.
+  - Cover lassen sich direkt quadratisch zuschneiden und werden als JPEG mit 1400–3000 px eingebettet.
+  - Eine Vorlage für die ganze Sendung merkt sich Podcastname, Cover und Genre.
+- **Neue Projektübersicht** (Navigation → Projekte):
+  - Folgen als Karten mit Cover, Suche, Ordnern und Sortierung.
+  - Status-Abzeichen für Transkript, Notizen, Video und Export.
+  - Live-Fortschritt laufender Transkriptionen.
+  - Player mit Audiokurve, in die man zum Springen klicken kann.
+- **Pausen & Füllwörter**: Kürzt lange Sprechpausen und entfernt „äh“ und „ähm“ anhand des Transkripts, wie in Descript. Geschnitten wird nur, wo niemand sonst spricht, und alles ist mit Strg + Z rückgängig zu machen.
+
 ## Neu in 2.4
 
 - **Audio-Podcast ist Standard**: Im Studio wählst du unter „Podcast-Art“ zwischen 🎙 Audio-Podcast (nur Mikrofone) und 🎥 Videopodcast (zusätzlich bis zu zwei Kameras).
