@@ -121,7 +121,7 @@ public sealed class PodcastProjects
     };
 
     private readonly string _root;
-    public PodcastProjects(string? root = null) => _root = root ?? Path.Combine(AppPaths.DataRoot, "Podcast");
+    public PodcastProjects(string? root = null) => _root = root ?? DataLocation.Current.PodcastRoot;
     public string Root => _root;
     public string ProjectDirectory(Guid id) => Path.Combine(_root, "Projekte", id.ToString("N"));
     public string MediaDirectory(Guid id) => Directory.CreateDirectory(Path.Combine(ProjectDirectory(id), "Medien")).FullName;
@@ -129,6 +129,8 @@ public sealed class PodcastProjects
     public string EffectsDirectory => Directory.CreateDirectory(Path.Combine(_root, "Sounds")).FullName;
     private string PreferencesPath => Path.Combine(_root, "Studio.json");
     private string ProjectPath(Guid id) => Path.Combine(ProjectDirectory(id), "Podcast.json");
+    public string PreferencesFile => PreferencesPath;
+    public string ProjectFile(Guid id) => ProjectPath(id);
 
     public IReadOnlyList<PodcastProjectInfo> List()
     {
@@ -159,11 +161,38 @@ public sealed class PodcastProjects
     public PodcastProject Load(Guid id)
     {
         var path = ProjectPath(id);
-        try { return ReadProject(path, id); }
+        PodcastProject project;
+        try { project = ReadProject(path, id); }
         catch (Exception ex) when ((ex is IOException or JsonException) && File.Exists(path + ".bak"))
         {
-            return ReadProject(path + ".bak", id);
+            project = ReadProject(path + ".bak", id);
         }
+        RebaseMedia(project);
+        return project;
+    }
+
+    /// <summary>
+    /// Nach dem Verschieben des Datenordners oder einer Wiederherstellung zeigen gespeicherte Pfade noch auf den alten Ort.
+    /// Fehlende Projektmedien werden dann im aktuellen Medienordner des Projekts gesucht.
+    /// </summary>
+    public int RebaseMedia(PodcastProject project)
+    {
+        int fixedPaths = 0;
+        var media = Path.Combine(ProjectDirectory(project.Id), "Medien");
+        string? Fix(string? path)
+        {
+            if (string.IsNullOrEmpty(path) || File.Exists(path)) return path;
+            var candidate = Path.Combine(media, Path.GetFileName(path.Replace('\\', Path.DirectorySeparatorChar)));
+            if (!File.Exists(candidate)) return path;
+            fixedPaths++;
+            return candidate;
+        }
+        foreach (var item in project.Timeline.Media)
+        {
+            item.Path = Fix(item.Path) ?? item.Path;
+            item.IsolatedPath = Fix(item.IsolatedPath);
+        }
+        return fixedPaths;
     }
 
     private static PodcastProject ReadProject(string path, Guid id)
@@ -229,6 +258,9 @@ public sealed class PodcastPreferences
     public List<SoundPad> Sounds { get; set; } = new();
     public string? Camera1 { get; set; }
     public string? Camera2 { get; set; }
+    /// <summary>null = automatisch: Videopodcast nur, wenn schon eine Kamera gewählt war. Standard ist der reine Audio-Podcast.</summary>
+    public bool? VideoPodcast { get; set; }
+    [JsonIgnore] public bool IsVideoPodcast => VideoPodcast ?? (Camera1 != null || Camera2 != null);
     public bool HighQuality { get; set; }
     public bool VoiceClarity { get; set; } = true;
     public bool ReduceBleed { get; set; }

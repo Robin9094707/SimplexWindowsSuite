@@ -67,7 +67,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { File.WriteAllText(report, ex.ToString()); }
     }
 
-    private StudioPage Studio => (StudioPage)_pages["studio"];
+    internal StudioPage Studio => (StudioPage)_pages["studio"];
     private bool _canClose;
 
     private async void OnClosed(object sender, WindowEventArgs args)
@@ -108,6 +108,21 @@ public sealed partial class MainWindow : Window
         info.ArgumentList.Add("--after-podcast-process");
         info.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         using var next = System.Diagnostics.Process.Start(info) ?? throw new InvalidOperationException("Das Update konnte nicht gestartet werden.");
+        _canClose = true;
+        Close();
+        return true;
+    }
+
+    /// <summary>Startet das Studio neu (z. B. nach dem Wechsel des Datenordners).</summary>
+    internal bool RestartApp()
+    {
+        if (Studio.Busy || Studio.Recording) return false;
+        if (_pages.TryGetValue("editor", out var page) && page is VideoPage editor &&
+            (editor.Busy || editor.HasUnsavedChanges && !editor.FlushManagedProject())) return false;
+        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Der Programmpfad ist unbekannt.");
+        var info = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
+        info.ArgumentList.Add("--wait-for=" + Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        using var next = System.Diagnostics.Process.Start(info) ?? throw new InvalidOperationException("Das Studio konnte nicht neu gestartet werden.");
         _canClose = true;
         Close();
         return true;

@@ -17,6 +17,13 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Neustart nach dem Verschieben des Datenordners: warten, bis die vorige Instanz beendet ist.
+        var wait = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--wait-for=", StringComparison.Ordinal));
+        if (wait != null && int.TryParse(wait["--wait-for=".Length..], out int previous))
+        {
+            try { using var old = System.Diagnostics.Process.GetProcessById(previous); old.WaitForExit(20000); }
+            catch (ArgumentException) { }
+        }
         _instance = new Mutex(true, @"Local\LebenshilfePodcastStudio", out bool firstInstance);
         if (!firstInstance) { Exit(); return; }
         MainWindow = new MainWindow();

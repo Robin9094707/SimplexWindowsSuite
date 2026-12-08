@@ -56,6 +56,18 @@ Für OpenAI den Schlüssel unter **Einstellungen** hinterlegen und die Folge fre
 
 Einzelne Whisper-Modelle lassen sich in den Einstellungen entfernen und erneut laden. Heruntergeladene MB und MB/s stehen neben dem Fortschrittsbalken. Projekt- und Transkriptdateien bleiben beim Update am bisherigen Speicherort.
 
+## Neu in 2.4
+
+- **Audio-Podcast ist Standard**: Im Studio wählst du unter „Podcast-Art“ zwischen 🎙 Audio-Podcast (nur Mikrofone) und 🎥 Videopodcast (zusätzlich bis zu zwei Kameras).
+- **Timeline ohne Versatz**: Spurköpfe, Lineal und Clips stehen exakt auf gleicher Höhe, auch bei wenigen Spuren und beim Ändern der Fenstergröße.
+- **Spuren wie im Schnittprogramm**: In der Timeline-Leiste gibt es jetzt „Spur hinzufügen“ für Audio-, Video- und Textspuren und einen direkten „Kapitel“-Knopf.
+- **Datenordner und Sicherungen** (Einstellungen → Datenspeicherung & Sicherungen):
+  - Den Datenordner kannst du auf eine andere Platte verschieben. Er wird kopiert, danach startet das Programm neu.
+  - Automatische Sicherung einmal täglich und nach jeder längeren Aufnahme (Mindestlänge einstellbar).
+  - Manuell mit „Jetzt sichern“.
+  - Aufnahmen werden ohne Duplikate im Medienarchiv gespeichert. Nur die neuesten N Sicherungen bleiben erhalten.
+  - „Wiederherstellen …“ holt alle Folgen oder einzelne Folgen zurück. Der vorherige Stand bleibt als `Podcast.vor-Wiederherstellung.json` erhalten.
+
 ## Neu in 2.3
 
 ### Spitzen-Transkription lokal

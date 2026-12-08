@@ -20,7 +20,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>2.3.0</Version>
+    <Version>2.4.0</Version>
     <Product>Lass mal quatschen Podcast</Product>
     <Company>Simplex</Company>
     <Description>Podcast-Studio der Lebenshilfe Duisburg</Description>

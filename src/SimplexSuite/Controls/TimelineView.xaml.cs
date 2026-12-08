@@ -164,7 +164,8 @@ public sealed partial class TimelineView : UserControl
         if (_project == null) return;
         double duration = Math.Max(_project.Duration + 30, (MainScroll.ActualWidth + 200) / _pps);
         double width = duration * _pps;
-        double height = TrackTop(_project.Tracks.Count) + 20;
+        // Mindestens so hoch wie der sichtbare Bereich, damit Klicks und Drops unter den Spuren funktionieren.
+        double height = Math.Max(TrackTop(_project.Tracks.Count) + 20, MainScroll.ViewportHeight - 1);
         Surface.Width = width;
         Surface.Height = height;
 
@@ -663,6 +664,12 @@ public sealed partial class TimelineView : UserControl
     {
         HeaderPanel.Width = e.NewSize.Width;
         HeaderViewport.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        if (_project != null && e.NewSize.Height != e.PreviousSize.Height)
+        {
+            Surface.Height = Math.Max(TrackTop(_project.Tracks.Count) + 20, e.NewSize.Height - 18);
+            UpdatePlayhead();
+            UpdateRangeMarker();
+        }
     }
 
     private void HeaderViewport_PointerWheelChanged(object sender, PointerRoutedEventArgs e)

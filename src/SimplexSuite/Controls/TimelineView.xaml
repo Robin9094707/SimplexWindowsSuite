@@ -17,7 +17,7 @@
         <ScrollViewer x:Name="MainScroll" Grid.Column="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                       VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto" ZoomMode="Disabled"
                       ViewChanged="MainScroll_ViewChanged">
-            <Canvas x:Name="Surface" Background="Transparent" AllowDrop="True"
+            <Canvas x:Name="Surface" Background="Transparent" AllowDrop="True" HorizontalAlignment="Left" VerticalAlignment="Top"
                     PointerPressed="Surface_PointerPressed" PointerMoved="Surface_PointerMoved" PointerReleased="Surface_PointerReleased"
                     PointerCaptureLost="Surface_PointerCaptureLost" PointerWheelChanged="Surface_PointerWheelChanged" DragOver="Surface_DragOver" Drop="Surface_Drop">
                 <Canvas x:Name="RulerLayer" />

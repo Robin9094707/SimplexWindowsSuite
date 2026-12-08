@@ -37,6 +37,10 @@ public sealed partial class SettingsPage : Page
         DataFolderCard.Description = AppPaths.DataRoot;
         BuildModels();
         RefreshCloudKey();
+        ShowDataOptions();
+        PodcastBackupService.StatusChanged += BackupStatusChanged;
+        Unloaded += (_, _) => PodcastBackupService.StatusChanged -= BackupStatusChanged;
+        Loaded += (_, _) => { PodcastBackupService.StatusChanged -= BackupStatusChanged; PodcastBackupService.StatusChanged += BackupStatusChanged; ShowDataOptions(); };
         _loading = false;
     }
 

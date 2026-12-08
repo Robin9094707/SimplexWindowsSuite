@@ -57,6 +57,7 @@ public sealed partial class StudioPage : Page, IDisposable
             BleedBox.IsChecked = _settings.ReduceBleed;
             MonitorBox.IsChecked = _settings.PlaySoundsLive;
             QualityBox.SelectedIndex = _settings.HighQuality ? 1 : 0;
+            ShowPodcastKind();
             ShowRecordingOptions();
             _form = false;
             ShowProfiles();
@@ -66,6 +67,7 @@ public sealed partial class StudioPage : Page, IDisposable
                 catch (Exception ex) { App.MainWindow?.ShowError("Letztes Projekt", ex.Message); }
             }
             RefreshProjectList();
+            PodcastBackupService.RunDailyIfDue(Store);
             _keys = new StreamDeckKeys(App.MainWindow!.Hwnd, TriggerSound);
             BuildSounds();
             _timer.Start();
@@ -334,6 +336,27 @@ public sealed partial class StudioPage : Page, IDisposable
         ShowProfiles();
     }
 
+    private void ShowPodcastKind()
+    {
+        bool video = _settings.IsVideoPodcast;
+        bool old = _form;
+        _form = true;
+        PodcastKindBox.SelectedIndex = video ? 1 : 0;
+        _form = old;
+        VideoOptions.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
+        PodcastKindHint.Text = video
+            ? "Mikrofone und Kameras werden zusammen aufgenommen. Im Editor bekommt jede Kamera ihre eigene Videospur."
+            : "Es werden nur die Mikrofone aufgenommen – jede Stimme auf eigener Spur. Kameras kannst du jederzeit dazuschalten.";
+    }
+
+    private void PodcastKind_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_form || !_started || Recording || PodcastKindBox.SelectedIndex < 0) return;
+        _settings.VideoPodcast = PodcastKindBox.SelectedIndex == 1;
+        SavePreferences();
+        ShowPodcastKind();
+    }
+
     private void Cameras_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_form || !_started || Recording) return;
@@ -369,6 +392,18 @@ public sealed partial class StudioPage : Page, IDisposable
     {
         try { Store.SavePreferences(_settings); }
         catch (Exception ex) { App.MainWindow?.ShowError("Studio-Einstellungen speichern", ex.Message); }
+    }
+
+    /// <summary>Nach einer Wiederherstellung das aktive Projekt frisch von der Platte laden.</summary>
+    internal void ReloadAfterRestore()
+    {
+        if (Project is { } current)
+        {
+            try { Project = Store.Load(current.Id); }
+            catch { Project = null; }
+        }
+        RefreshProjectList();
+        UpdateControls();
     }
 
     private void RefreshProjectList()
@@ -475,7 +510,7 @@ public sealed partial class StudioPage : Page, IDisposable
         ProjectControls.IsHitTestVisible = !recording && !busy;
         ProjectBox.IsEnabled = !recording && !busy;
         CameraPanel.IsHitTestVisible = !recording && !busy;
-        foreach (var item in CameraPanel.Children.OfType<Control>()) item.IsEnabled = !recording && !busy;
+        foreach (var item in CameraPanel.Children.OfType<Control>().Concat(VideoOptions.Children.OfType<Control>())) item.IsEnabled = !recording && !busy;
         foreach (var box in ProjectControls.Children.OfType<CommandBar>())
             box.IsEnabled = !recording && !busy;
         ProfileBox.IsEnabled = ProfileButton.IsEnabled = !recording && !busy;
@@ -530,10 +565,15 @@ public sealed partial class StudioPage : Page, IDisposable
                 if (name.Length > 0) slot.Name = name;
             }
             SavePreferences();
-            var selected = new[] { _settings.Camera1, _settings.Camera2 }
+            var selected = (_settings.IsVideoPodcast ? new[] { _settings.Camera1, _settings.Camera2 } : new string?[] { null, null })
                 .Select(id => _cameras.FirstOrDefault(c => c.Id == id)).ToArray();
             if (_settings.ActiveHost.Mics.All(m => m.DeviceId == null) && selected.All(c => c == null))
-                throw new InvalidOperationException("Wähle mindestens ein Mikrofon oder eine angeschlossene Kamera.");
+                throw new InvalidOperationException(_settings.IsVideoPodcast
+                    ? "Wähle mindestens ein Mikrofon oder eine angeschlossene Kamera."
+                    : "Wähle mindestens ein Mikrofon aus.");
+            if (_settings.IsVideoPodcast && selected.All(c => c == null)
+                && !await Ui.ConfirmAsync("Keine Kamera gewählt", "Für den Videopodcast ist keine angeschlossene Kamera ausgewählt. Nur den Ton aufnehmen?", "Nur Ton aufnehmen"))
+                return;
             if (!await CountdownAsync()) return;
             if (Recording || Busy || Project == null) return;
             _takeBase = Project.Timeline.Duration;
@@ -635,6 +675,7 @@ public sealed partial class StudioPage : Page, IDisposable
                 if (enabled.Length > 0) await TranscribeFinalTakeAsync(project, enabled);
             }
             RefreshProjectList();
+            PodcastBackupService.AfterRecording(Store, project.Id, recording.Seconds);
             if (take.Errors.Count > 0) App.MainWindow?.ShowError("Aufnahme mit Gerätehinweisen gespeichert", string.Join(" · ", take.Errors));
             else Ui.Success("Aufnahme gespeichert", $"{captures.Count} Aufnahmespuren im Projekt „{project.Name}“.");
             return true;

@@ -110,6 +110,43 @@
                 </StackPanel>
             </toolkit:SettingsCard>
 
+            <TextBlock Text="Datenspeicherung &amp; Sicherungen" Style="{StaticResource SectionHeaderStyle}" />
+            <toolkit:SettingsCard x:Name="PodcastDataCard" Header="Datenordner" Description="Hier liegen alle Folgen, Aufnahmen, Sounds und Studio-Profile. Jede Änderung wird sofort gespeichert.">
+                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE8B7;" /></toolkit:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Content="Öffnen" Click="OpenPodcastData_Click" />
+                    <Button Content="Verschieben …" Click="MovePodcastData_Click" />
+                </StackPanel>
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard x:Name="BackupFolderCard" Header="Sicherungsordner" Description="Am besten eine externe Festplatte, ein USB-Stick oder ein Cloud-Ordner (OneDrive).">
+                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE8F1;" /></toolkit:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Content="Öffnen" Click="OpenBackups_Click" />
+                    <Button Content="Ändern …" Click="ChangeBackupFolder_Click" />
+                </StackPanel>
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Automatische Sicherungen" Description="Täglich beim Start sowie nach jeder Aufnahme ab der gewählten Länge. Aufnahmen werden nur einmal kopiert, danach sichert das Studio nur Änderungen.">
+                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE895;" /></toolkit:SettingsCard.HeaderIcon>
+                <ToggleSwitch x:Name="AutoBackupSwitch" Toggled="BackupOptions_Changed" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Sicherungsumfang" Description="Nach Aufnahmen ab dieser Länge (Minuten) sichern · so viele Sicherungen behalten · Audio und Video mitsichern">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <NumberBox x:Name="BackupMinutesBox" Header="Ab Min." Minimum="0" Maximum="240" MinWidth="110" SpinButtonPlacementMode="Compact" ValueChanged="BackupNumbers_Changed" />
+                    <NumberBox x:Name="KeepBackupsBox" Header="Behalten" Minimum="1" Maximum="200" MinWidth="110" SpinButtonPlacementMode="Compact" ValueChanged="BackupNumbers_Changed" />
+                    <CheckBox x:Name="BackupMediaBox" Content="Mit Aufnahmen" VerticalAlignment="Bottom" Click="BackupOptions_Changed" />
+                </StackPanel>
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard x:Name="BackupNowCard" Header="Sicherungen" Description="">
+                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE81C;" /></toolkit:SettingsCard.HeaderIcon>
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="BackupNowButton" Content="Jetzt sichern" Style="{StaticResource AccentButtonStyle}" Click="BackupNow_Click" />
+                        <Button Content="Wiederherstellen …" Click="RestoreBackup_Click" />
+                    </StackPanel>
+                    <ProgressBar x:Name="BackupProgress" Maximum="1" Visibility="Collapsed" />
+                </StackPanel>
+            </toolkit:SettingsCard>
+
             <TextBlock Text="Updates" Style="{StaticResource SectionHeaderStyle}" />
             <toolkit:SettingsCard Header="Portable Version" Description="Neue Version von GitHub abrufen. Projekte und Profile bleiben erhalten.">
                 <Button x:Name="UpdateButton" Content="Nach Updates suchen" Click="Update_Click" />

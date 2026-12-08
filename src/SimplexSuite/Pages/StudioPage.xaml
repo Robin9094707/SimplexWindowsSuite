@@ -126,13 +126,21 @@
 
                 <Border x:Name="CameraCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="18">
                     <StackPanel x:Name="CameraPanel" Spacing="12">
-                        <TextBlock Text="Videopodcast" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <ComboBox x:Name="CameraOneBox" Header="Kamera 1" HorizontalAlignment="Stretch" SelectionChanged="Cameras_Changed" />
-                        <ComboBox x:Name="CameraTwoBox" Header="Kamera 2" HorizontalAlignment="Stretch" SelectionChanged="Cameras_Changed" />
-                        <ComboBox x:Name="QualityBox" Header="Aufnahmequalität" HorizontalAlignment="Stretch" SelectionChanged="Options_Changed">
-                            <ComboBoxItem Content="Sparsam · bis 720p / 24 fps" />
-                            <ComboBoxItem Content="Hoch · bis 1080p / 30 fps" />
-                        </ComboBox>
+                        <TextBlock Text="Podcast-Art" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <RadioButtons x:Name="PodcastKindBox" MaxColumns="2" SelectionChanged="PodcastKind_Changed">
+                            <RadioButton Content="🎙 Audio-Podcast" ToolTipService.ToolTip="Nur Mikrofone – kleinste Dateien, ideal für Spotify, Apple Podcasts &amp; Co." />
+                            <RadioButton Content="🎥 Videopodcast" ToolTipService.ToolTip="Mikrofone plus bis zu zwei Kameras, z. B. für YouTube." />
+                        </RadioButtons>
+                        <TextBlock x:Name="PodcastKindHint" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Text="Es werden nur die Mikrofone aufgenommen. Kameras kannst du jederzeit dazuschalten." />
+                        <StackPanel x:Name="VideoOptions" Spacing="12">
+                            <ComboBox x:Name="CameraOneBox" Header="Kamera 1" HorizontalAlignment="Stretch" SelectionChanged="Cameras_Changed" />
+                            <ComboBox x:Name="CameraTwoBox" Header="Kamera 2" HorizontalAlignment="Stretch" SelectionChanged="Cameras_Changed" />
+                            <ComboBox x:Name="QualityBox" Header="Aufnahmequalität" HorizontalAlignment="Stretch" SelectionChanged="Options_Changed">
+                                <ComboBoxItem Content="Sparsam · bis 720p / 24 fps" />
+                                <ComboBoxItem Content="Hoch · bis 1080p / 30 fps" />
+                            </ComboBox>
+                        </StackPanel>
                         <Button Content="Geräte aktualisieren" Click="Refresh_Click" />
                         <TextBlock x:Name="DevicesText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
