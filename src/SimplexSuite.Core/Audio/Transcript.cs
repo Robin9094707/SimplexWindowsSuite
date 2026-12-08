@@ -10,9 +10,11 @@ public sealed class TranscriptWord : ObservableObject
     public double End { get; set; }
     public string Text { get; set; } = "";
     public float Probability { get; set; } = 1;
+    /// <summary>Erkannter Sprecher (Sprechererkennung), sonst null.</summary>
+    public int? Speaker { get; set; }
     public bool IsSelected { get => _isSelected; set => Set(ref _isSelected, value); }
     public bool IsFiller { get => _isFiller; set => Set(ref _isFiller, value); }
-    public TranscriptWord Clone() => new() { Start = Start, End = End, Text = Text, Probability = Probability, IsFiller = IsFiller };
+    public TranscriptWord Clone() => new() { Start = Start, End = End, Text = Text, Probability = Probability, IsFiller = IsFiller, Speaker = Speaker };
 }
 
 public sealed class TranscriptLine

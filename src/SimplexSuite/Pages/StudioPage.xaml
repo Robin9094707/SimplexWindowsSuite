@@ -27,14 +27,26 @@
                                 <TextBlock x:Name="RecordLabel" Text="Aufnahme starten" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="EditorButton" Grid.Column="1" Content="Schnitt öffnen" Click="Editor_Click" MinHeight="44" />
-                        <Button x:Name="MarkerButton" Grid.Column="1" Click="Marker_Click" MinHeight="44" Visibility="Collapsed"
-                                ToolTipService.ToolTip="Kapitelmarke an der aktuellen Stelle setzen (Strg + Umschalt + M)">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE7C1;" FontSize="15" />
-                                <TextBlock x:Name="MarkerLabel" Text="Kapitelmarke" />
-                            </StackPanel>
-                        </Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                            <Button x:Name="EditorButton" Content="Schnitt öffnen" Click="Editor_Click" MinHeight="44" />
+                            <Button x:Name="MarkerButton" Click="Marker_Click" MinHeight="44" Visibility="Collapsed"
+                                    ToolTipService.ToolTip="Kapitelmarke an der aktuellen Stelle setzen (Strg + Umschalt + M)">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE7C1;" FontSize="15" />
+                                    <TextBlock x:Name="MarkerLabel" Text="Kapitelmarke" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="StageButton" Click="Stage_Click" MinHeight="44"
+                                    ToolTipService.ToolTip="Vollbild-Bühne: große Sprecher-Kacheln, die beim Reden aufleuchten, und der Live-Text wie ein Liedtext (F11)">
+                                <Button.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="F11" />
+                                </Button.KeyboardAccelerators>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE740;" FontSize="15" />
+                                    <TextBlock Text="Bühne" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                         <TextBlock x:Name="ClockText" Grid.Column="2" FontFamily="Consolas" FontSize="25"
                                    HorizontalAlignment="Right" VerticalAlignment="Center" Text="00:00" />
                     </Grid>
@@ -45,6 +57,11 @@
         </Border>
     <ScrollViewer Grid.Row="1" x:Name="StudioViewport" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" SizeChanged="StudioViewport_SizeChanged">
         <Grid x:Name="StudioContent" HorizontalAlignment="Left" MaxWidth="1440" Padding="20,10,20,16" RowSpacing="12">
+            <Grid.ChildrenTransitions>
+                <TransitionCollection>
+                    <EntranceThemeTransition IsStaggeringEnabled="True" FromVerticalOffset="40" />
+                </TransitionCollection>
+            </Grid.ChildrenTransitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -52,6 +69,23 @@
             </Grid.RowDefinitions>
             <Border x:Name="ProjectCard" Style="{StaticResource CardBorderStyle}" Padding="16">
                 <StackPanel Spacing="14">
+                    <Grid x:Name="Hero" ColumnSpacing="18">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="104" Height="104" CornerRadius="12" Background="{ThemeResource AccentFillColorDefaultBrush}">
+                            <Grid>
+                                <FontIcon Glyph="&#xE720;" FontSize="40" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                <Image x:Name="HeroCover" Stretch="UniformToFill" />
+                            </Grid>
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                            <TextBlock x:Name="HeroShow" Text="Lass mal quatschen" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="HeroTitle" Text="Willkommen im Studio" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="HeroMeta" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Grid>
                     <StackPanel x:Name="ProjectControls" Spacing="10">
                         <TextBlock Text="Projekt &amp; Folge" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <CommandBar IsDynamicOverflowEnabled="True" DefaultLabelPosition="Right" HorizontalAlignment="Stretch">
@@ -96,10 +130,23 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ComboBox x:Name="ProfileBox" Header="Moderationsprofil" HorizontalAlignment="Stretch" SelectionChanged="Profile_Changed" />
-                            <Button x:Name="ProfileButton" Grid.Column="1" VerticalAlignment="Bottom" Content="Neues Profil" Click="Profile_Click" />
+                            <Button x:Name="ProfileButton" Grid.Column="1" VerticalAlignment="Bottom" Click="Profile_Click"
+                                    ToolTipService.ToolTip="Profile anlegen, umbenennen, duplizieren oder löschen">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                                    <TextBlock Text="Profile" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
                         <TextBlock x:Name="SpeakingNow" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <StackPanel x:Name="MicRows" Spacing="8" />
+                        <StackPanel x:Name="MicRows" Spacing="8">
+                            <StackPanel.ChildrenTransitions>
+                                <TransitionCollection>
+                                    <EntranceThemeTransition IsStaggeringEnabled="True" />
+                                    <RepositionThemeTransition />
+                                </TransitionCollection>
+                            </StackPanel.ChildrenTransitions>
+                        </StackPanel>
                         <CheckBox x:Name="ClarityBox" Content="Stimme klarer machen" Click="Options_Changed" />
                         <CheckBox x:Name="BleedBox" Content="Übersprechen zwischen Mikrofonen reduzieren" Click="Options_Changed" />
                         <Grid x:Name="RecordingOptions" ColumnSpacing="8" RowSpacing="8">

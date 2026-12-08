@@ -49,7 +49,13 @@ public sealed class ExportSettings
     public Dictionary<string, string> Metadata { get; set; } = new();
     /// <summary>Quadratisches JPEG/PNG als Cover für Musikplayer und Podcast-Apps.</summary>
     public string? CoverPath { get; set; }
+    /// <summary>SRT-Datei, die als Untertitelspur eingebettet wird (MP4, MOV, M4A, MKV, WebM).</summary>
+    public string? SubtitlePath { get; set; }
+    public string SubtitleLanguage { get; set; } = "ger";
+    /// <summary>Unsynchronisierter Liedtext (MP3-Tag) – für Player, die keine Untertitelspur kennen.</summary>
+    public string? Lyrics { get; set; }
     public bool SupportsCover => Container is "mp3" or "m4a" or "mp4" or "mov" or "flac";
+    public bool SupportsSubtitles => Container is "mp4" or "mov" or "m4a" or "mkv" or "webm";
     public bool SupportsChapters => Container is "mp3" or "m4a" or "mp4" or "mov" or "mkv" or "flac";
     public bool IsAudioOnly => Container is "mp3" or "wav" or "m4a" or "flac";
 }
@@ -347,6 +353,12 @@ public static class RenderGraphBuilder
             coverInput = a.Count(arg => arg == "-i");
             a.AddRange(new[] { "-i", e.CoverPath });
         }
+        int subtitleInput = -1;
+        if (e.SupportsSubtitles && !string.IsNullOrEmpty(e.SubtitlePath) && File.Exists(e.SubtitlePath))
+        {
+            subtitleInput = a.Count(arg => arg == "-i");
+            a.AddRange(new[] { "-i", e.SubtitlePath });
+        }
         string fcx = g.FilterComplex;
         string? vLabel = g.VideoLabel;
         if (e.Container == "gif" && vLabel != null)
@@ -372,6 +384,13 @@ public static class RenderGraphBuilder
         {
             coverStream = !e.IsAudioOnly && vLabel != null ? 1 : 0;
             a.AddRange(new[] { "-map", coverInput.ToString(CultureInfo.InvariantCulture) + ":v:0" });
+        }
+        if (subtitleInput >= 0)
+        {
+            a.AddRange(new[] { "-map", subtitleInput.ToString(CultureInfo.InvariantCulture) + ":s:0",
+                "-c:s", e.Container switch { "mkv" => "srt", "webm" => "webvtt", _ => "mov_text" },
+                "-metadata:s:s:0", "language=" + e.SubtitleLanguage, "-metadata:s:s:0", "title=Transkript",
+                "-disposition:s:0", "0" });
         }
 
         switch (e.Container)
@@ -400,6 +419,8 @@ public static class RenderGraphBuilder
         if (!string.IsNullOrWhiteSpace(e.Artist)) tags["artist"] = e.Artist;
         foreach (var (key, value) in e.Metadata)
             if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)) tags[key.Trim()] = value.Trim();
+        if (e.Container == "mp3" && !string.IsNullOrWhiteSpace(e.Lyrics))
+            a.AddRange(new[] { "-metadata", "lyrics=" + e.Lyrics.Replace("\r", "") });
         foreach (var (key, value) in tags)
             a.AddRange(new[] { "-metadata", $"{key}={value.Replace("\r", "").Replace("\n", e.Container == "mp3" ? " " : "\n")}" });
         a.AddRange(new[] { "-t", F(g.Duration), output });

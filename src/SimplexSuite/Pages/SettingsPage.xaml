@@ -39,6 +39,10 @@
             </toolkit:SettingsCard>
 
             <TextBlock Text="Spracherkennung (lokal, offline)" Style="{StaticResource SectionHeaderStyle}" />
+            <toolkit:SettingsCard Header="PC prüfen &amp; Modelle empfehlen" Description="Misst kurz Prozessor und Arbeitsspeicher und schlägt die besten Modelle für Endfassung und Live-Text vor.">
+                <toolkit:SettingsCard.HeaderIcon><FontIcon Glyph="&#xE9D9;" /></toolkit:SettingsCard.HeaderIcon>
+                <Button Content="Leistung messen …" Style="{StaticResource AccentButtonStyle}" Click="HardwareCheck_Click" />
+            </toolkit:SettingsCard>
             <StackPanel x:Name="ModelDownloadStatus" Padding="12" Spacing="4" Visibility="Collapsed" />
             <toolkit:SettingsExpander x:Name="ModelsExpander" Header="Sprachmodelle (Parakeet &amp; Whisper)"
                                       Description="Alle Modelle laufen vollständig auf deinem PC. Neu und am schnellsten: NVIDIA Parakeet v3 – sehr genau auf Deutsch, mit Satzzeichen und Wortzeiten. Whisper Large v3 Turbo bleibt die Wahl für Dialekte und weitere Sprachen."
@@ -58,7 +62,7 @@
             <toolkit:SettingsCard Header="Automatische Untertitel">
                 <ComboBox x:Name="CaptionModelBox" MinWidth="240" SelectionChanged="TaskModel_SelectionChanged" />
             </toolkit:SettingsCard>
-            <toolkit:SettingsCard Header="Stimmen in einer gemischten Spur erkennen" Description="Pyannote und ERes2Net arbeiten nach der Installation offline.">
+            <toolkit:SettingsCard Header="Sprechererkennung" Description="Erkennt in fertigen Podcasts und gemischten Spuren, wer wann spricht (pyannote 3.0 + CAM++, ≈ 31 MB, offline).">
                 <Button x:Name="SpeakerModelButton" Content="Modelle herunterladen" Click="SpeakerModels_Click" />
             </toolkit:SettingsCard>
             <toolkit:SettingsCard Header="Neuaufnahme angleichen" Description="RNNoise reduziert Störgeräusche lokal.">
@@ -157,6 +161,14 @@
             <TextBlock Text="Updates" Style="{StaticResource SectionHeaderStyle}" />
             <toolkit:SettingsCard Header="Portable Version" Description="Neue Version von GitHub abrufen. Projekte und Profile bleiben erhalten.">
                 <Button x:Name="UpdateButton" Content="Nach Updates suchen" Click="Update_Click" />
+            </toolkit:SettingsCard>
+
+            <TextBlock Text="Einrichtung &amp; Zurücksetzen" Style="{StaticResource SectionHeaderStyle}" />
+            <toolkit:SettingsCard Header="Einrichtung erneut starten" Description="Der Willkommens-Assistent: PC prüfen, Mikrofone zuordnen, Podcast anlegen.">
+                <Button Content="Assistent öffnen" Click="Onboarding_Click" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Einstellungen zurücksetzen" Description="Setzt App-Einstellungen, Mikrofonprofile, Tastenkürzel, Soundboard und gespeicherte KI-Schlüssel zurück. Folgen, Projekte, Aufnahmen und Transkripte bleiben erhalten.">
+                <Button Content="Zurücksetzen …" Click="ResetSettings_Click" />
             </toolkit:SettingsCard>
 
             <TextBlock Text="Info" Style="{StaticResource SectionHeaderStyle}" />

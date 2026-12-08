@@ -93,6 +93,15 @@ public sealed partial class VideoPage
             IsChecked = markerCount > 0, IsEnabled = markerCount > 0,
         };
         Place(chapters, 6, 0, 2);
+        var transcriptEntries = TranscriptScopes()[0].Entries;
+        var subtitles = new CheckBox
+        {
+            Content = transcriptEntries.Count > 0 ? "Transkript mitliefern (Untertitelspur + SRT, VTT und LRC daneben)" : "Transkript mitliefern (noch kein Transkript)",
+            IsChecked = transcriptEntries.Count > 0 && AppSettings.Current.ExportSubtitles, IsEnabled = transcriptEntries.Count > 0,
+        };
+        ToolTipService.SetToolTip(subtitles, "MP4, M4A, MOV, MKV und WebM bekommen eine abschaltbare Untertitelspur. MP3 erhält den Text als Liedtext-Tag. " +
+            "Zusätzlich landen SRT (YouTube, Videoplayer), VTT (Web, Podcast-Apps) und LRC (mitlaufender Liedtext in Musikplayern) neben der Datei.");
+        Place(subtitles, 8, 0, 2);
         var metadata = CreateMetadataEditor();
         var tabs = new Pivot { Width = 520 };
         tabs.Items.Add(new PivotItem { Header = "Format", Content = new ScrollViewer { Content = grid, MaxHeight = 520, Padding = new Thickness(0, 8, 12, 0) } });
@@ -137,13 +146,39 @@ public sealed partial class VideoPage
         };
         if (metadata != null) ApplyMetadata(metadata, settings);
         if (chapters.IsChecked == true) settings.Chapters = _project.ChaptersFor(0, _project.Duration);
+        bool withTranscript = subtitles.IsChecked == true && transcriptEntries.Count > 0;
+        if (subtitles.IsEnabled)
+        {
+            AppSettings.Current.ExportSubtitles = subtitles.IsChecked == true;
+            AppSettings.Current.Save();
+        }
+        var captionOptions = new TranscriptExportOptions { Title = _podcast?.Name, CaptionWords = 10 };
+        if (withTranscript)
+        {
+            if (settings.SupportsSubtitles)
+            {
+                settings.SubtitlePath = AppPaths.NewTempFile(".srt");
+                await File.WriteAllTextAsync(settings.SubtitlePath, TranscriptExport.ToSrt(transcriptEntries, captionOptions), new UTF8Encoding(false));
+            }
+            if (settings.Container == "mp3")
+                settings.Lyrics = TranscriptExport.ToText(transcriptEntries, new TranscriptExportOptions { Layout = TranscriptLayout.Protocol, Timestamps = false, Header = false });
+        }
         var snapshot = _project.DeepClone();
         var started = DateTime.Now;
         await RunBusyAsync("Exportiere " + Path.GetFileName(path), async (p, ct) =>
         {
             await Task.Run(() => RenderGraphBuilder.ExportAsync(snapshot, settings, path, p, ct), ct);
             var took = DateTime.Now - started;
-            Ui.Success("Export fertig", $"{Path.GetFileName(path)} in {took.TotalSeconds:0} s erstellt.");
+            string extra = "";
+            if (withTranscript)
+            {
+                var stem = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path));
+                TranscriptExport.Write(stem + ".srt", TranscriptFormat.Srt, transcriptEntries, captionOptions);
+                TranscriptExport.Write(stem + ".vtt", TranscriptFormat.WebVtt, transcriptEntries, captionOptions);
+                TranscriptExport.Write(stem + ".lrc", TranscriptFormat.Lrc, transcriptEntries, captionOptions);
+                extra = settings.SupportsSubtitles ? " Untertitelspur eingebettet, SRT/VTT/LRC daneben." : " SRT/VTT/LRC liegen daneben.";
+            }
+            Ui.Success("Export fertig", $"{Path.GetFileName(path)} in {took.TotalSeconds:0} s erstellt.{extra}");
             AppSettings.Current.AddRecent(path);
             if (_podcast != null)
             {

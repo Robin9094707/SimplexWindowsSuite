@@ -31,7 +31,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.6.$env:GITHUB_RUN_NUMBER" }
+          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.7.$env:GITHUB_RUN_NUMBER" }
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Ungültige Versionsnummer: $v" }
           "value=$v" >> $env:GITHUB_OUTPUT
 

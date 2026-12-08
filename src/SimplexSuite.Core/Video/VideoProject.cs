@@ -24,6 +24,8 @@ public sealed class MediaItem
     public string? IsolatedPath { get; set; }
     public bool TranscriptUsesSegments { get; set; }
     public Transcript? PodcastTranscript { get; set; }
+    /// <summary>Namen der automatisch erkannten Sprecher, wenn mehrere Personen auf einer Spur sprechen (Wort → Speaker-Index).</summary>
+    public Dictionary<int, string>? SpeakerNames { get; set; }
     [JsonIgnore] public string? ThumbnailPath { get; set; }
     [JsonIgnore] public float[]? Peaks { get; set; }   // 50 pro Sekunde
 }

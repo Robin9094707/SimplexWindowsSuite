@@ -140,6 +140,9 @@ public sealed partial class StudioPage : Page, IDisposable
                     : slot.DeviceId == null ? "Ohne Gerät" : row.Meter.Value >= 98 ? "Übersteuert"
                     : speaking ? "Spricht" : clips > 0 ? "Übersteuert war" : "Bereit";
                 ToolTipService.SetToolTip(row.State, clips > 0 ? $"{clips} Samples übersteuert – Gain etwas verringern." : null);
+                row.Card.Background = speaking ? _speakingBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                        Windows.UI.Color.FromArgb(0x30, Ui.AccentColor.R, Ui.AccentColor.G, Ui.AccentColor.B))
+                    : Ui.ThemeBrush("SubtleFillColorSecondaryBrush");
                 if (row.State.Text != state)
                 {
                     row.State.Text = state;
@@ -151,10 +154,12 @@ public sealed partial class StudioPage : Page, IDisposable
                 if (speaking) active.Add(row.Identity.Text);
             }
             SpeakingNow.Text = active.Count == 0 ? "Sprechpause" : string.Join(" · ", active);
+            TickStage(take);
             StatusText.Text = RecordingStatus(take);
             if (take.CameraFailed) DevicesText.Text = "Eine Kamera hat die Aufnahme unterbrochen.";
         }
-        else if (!Busy && DateTime.UtcNow >= _nextDeviceCheck)
+        else if (_stage != null) TickStage(null);
+        if (_capture == null && !Busy && DateTime.UtcNow >= _nextDeviceCheck)
         {
             _nextDeviceCheck = DateTime.UtcNow.AddSeconds(3);
             RefreshMicrophones();
@@ -291,7 +296,8 @@ public sealed partial class StudioPage : Page, IDisposable
             grid.Children.Add(state);
             var card = new Border { Child = grid, Padding = new Thickness(9, 5, 9, 5), CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1), BorderBrush = Ui.ThemeBrush("CardStrokeColorDefaultBrush"),
-                Background = Ui.ThemeBrush("SubtleFillColorSecondaryBrush") };
+                Background = Ui.ThemeBrush("SubtleFillColorSecondaryBrush"),
+                BackgroundTransition = new Microsoft.UI.Xaml.BrushTransition { Duration = TimeSpan.FromMilliseconds(180) } };
             MicRows.Children.Add(card);
             _rows.Add(new MicRow(device, name, meter, mute, state, card, identity));
         }
@@ -325,18 +331,6 @@ public sealed partial class StudioPage : Page, IDisposable
         _settings.HostId = profile.Id;
         SavePreferences();
         BuildMicRows();
-    }
-
-    private async void Profile_Click(object sender, RoutedEventArgs e)
-    {
-        if (Recording || Busy) return;
-        string? name = (await Ui.InputAsync("Neues Profil", "Name der Moderation"))?.Trim();
-        if (string.IsNullOrEmpty(name)) return;
-        var profile = new HostProfile { Name = name };
-        _settings.Hosts.Add(profile);
-        _settings.HostId = profile.Id;
-        SavePreferences();
-        ShowProfiles();
     }
 
     private void ShowPodcastKind()
@@ -414,6 +408,7 @@ public sealed partial class StudioPage : Page, IDisposable
 
     private void RefreshProjectList()
     {
+        _heroKey = null;
         _form = true;
         try
         {
@@ -475,7 +470,7 @@ public sealed partial class StudioPage : Page, IDisposable
         {
             Name = title, Host = _settings.ActiveHost.Name, ShowId = show, SortIndex = NextSortIndex(show),
             Episode = new EpisodeMetadata { Title = title, Episode = episodeNumber },
-            LiveTranscriptMode = "off", FinalTranscriptProvider = "off",
+            LiveTranscriptMode = DefaultLiveMode(), FinalTranscriptProvider = "off",
         };
         Store.Save(created);
         Project = created;
@@ -580,10 +575,13 @@ public sealed partial class StudioPage : Page, IDisposable
                 row.Meter.Value = 0;
                 row.State.Text = "";
                 row.Card.BorderBrush = Ui.ThemeBrush("CardStrokeColorDefaultBrush");
+                row.Card.Background = Ui.ThemeBrush("SubtleFillColorSecondaryBrush");
             }
         }
+        _stage?.SetRecording(recording);
         EditorButton.IsEnabled = Project != null && !recording && !busy;
         SpeechSettings.IsEnabled = Project != null && !recording && !busy;
+        UpdateHero();
         ProjectDetails.Text = Project is { } project
             ? $"{project.Host}  ·  {TimeFormat.Format(project.Timeline.Duration, false)}  ·  {project.Timeline.Tracks.Sum(t => t.Clips.Count)} Clips  ·  Bearbeitet {project.Modified.ToLocalTime():dd.MM.yyyy HH:mm}"
             : "Wähle eine Folge oder lege eine neue an.";

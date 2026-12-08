@@ -56,6 +56,17 @@ Für OpenAI den Schlüssel unter **Einstellungen** hinterlegen und die Folge fre
 
 Einzelne Whisper-Modelle lassen sich in den Einstellungen entfernen und erneut laden. Heruntergeladene MB und MB/s stehen neben dem Fortschrittsbalken. Projekt- und Transkriptdateien bleiben beim Update am bisherigen Speicherort.
 
+## Neu in 2.7
+
+- **Einrichtungsassistent beim ersten Start:** Der PC wird kurz vermessen. Passende Sprachmodelle werden vorgeschlagen und geladen. Danach richtest du Mikrofone und Sprechernamen ein, dein Podcast-Projekt mit Cover und optional die erste Folge. Unter *Einstellungen* lässt er sich jederzeit erneut starten.
+- **PC prüfen & Modelle empfehlen:** Arbeitsspeicher, Prozessorkerne und eine kurze Rechenprobe bestimmen das beste Modell für fertige Transkripte und für das Live-Mitschreiben. Dazu kommt eine Zeitschätzung pro Stunde Podcast.
+- **Transkribieren:** Ein eigener Bereich für beliebige Audio- und Videodateien, auch für alte, schon fertige Podcasts. Die Transkription läuft komplett lokal, erkennt optional verschiedene Stimmen und zeigt den Text live wie Liedtexte. Danach kannst du exportieren, kopieren oder die Datei als Folge im Schnitt weiterbearbeiten.
+- **Transkript-Export:** Word (.docx), Text, Markdown, SRT, WebVTT, LRC und Podcasting-2.0-JSON. Wählbar sind die Layouts Protokoll, Fließtext oder Zeilen mit Uhrzeit, jeweils mit oder ohne Sprecher. Es gibt eine Vorschau, und alles lässt sich direkt in die Zwischenablage kopieren.
+- **Export mit Untertiteln:** MP4, MOV, M4A, MKV und WebM bekommen die Untertitel als abschaltbare Spur. MP3 bekommt den Text als Lyrics. Zusätzlich werden SRT-, VTT- und LRC-Dateien neben dem Export abgelegt.
+- **Studio-Bühne (F11):** eine Vollbildansicht mit großen Mikrofonkacheln, die zeigen, wer gerade spricht. Dazu kommen Aufnahmezeit und Live-Text im Lyrics-Stil. Die Startseite des Studios hat einen neuen Kopfbereich mit Cover und Animationen.
+- **Mikrofonprofile verwalten:** Profile lassen sich anlegen, umbenennen, duplizieren und löschen. In den Einstellungen gibt es außerdem *Einstellungen zurücksetzen*. Gespeicherte KI-Schlüssel und Sprachmodelle können jederzeit entfernt werden.
+- Neue Folgen schreiben standardmäßig live mit, sobald ein lokales Live-Modell installiert ist (Standard: Base).
+
 ## Neu in 2.6
 
 - **Projekte und Folgen**: Ein Projekt (z. B. „Lass mal quatschen Podcast“) bündelt beliebig viele Folgen mit Cover, Metadaten-Vorlage und Standard-Jingles. Folgen lassen sich benennen, nach Nummer, Hand, Datum, Name oder Länge sortieren, zwischen Projekten verschieben und nur mit Bestätigungswort löschen. Die Schnittfläche merkt sich Position und Zoom.

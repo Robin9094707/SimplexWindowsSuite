@@ -46,7 +46,7 @@ internal sealed class BackgroundMode : IDisposable
         get
         {
             var studio = _main.Studio;
-            return studio.Recording || studio.Busy || _main.Editor is { Busy: true } || TranscriptionJobs.IsRunning;
+            return studio.Recording || studio.Busy || _main.Editor is { Busy: true } || TranscriptionJobs.IsRunning || Pages.TranscribePage.Running;
         }
     }
 

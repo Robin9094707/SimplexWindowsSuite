@@ -14,6 +14,7 @@ internal sealed class AiSetupPanel : UserControl
     private readonly HyperlinkButton _getKey = new() { Content = "Kostenlosen Schlüssel holen ↗", Padding = new Thickness(0) };
     private readonly PasswordBox _key = new() { Header = "API-Schlüssel", PlaceholderText = "Schlüssel einfügen" };
     private readonly TextBlock _keyState = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly HyperlinkButton _removeKey = new() { Content = "Gespeicherten Schlüssel entfernen", Padding = new Thickness(0), FontSize = 12 };
     private readonly ComboBox _model = new() { Header = "Modell", IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button _loadModels = new() { Content = "Modelle laden", VerticalAlignment = VerticalAlignment.Bottom };
     private readonly Button _test = new() { Content = "Speichern & testen" };
@@ -30,6 +31,14 @@ internal sealed class AiSetupPanel : UserControl
         _provider.SelectionChanged += (_, _) => { if (!_loading) ShowProvider(); };
         _loadModels.Click += async (_, _) => await LoadModelsAsync();
         _test.Click += async (_, _) => await TestAsync();
+        _removeKey.Click += (_, _) =>
+        {
+            if (Selected is not { } provider) return;
+            try { AiKeys.Delete(provider); }
+            catch (Exception ex) { _testResult.Text = "⚠ " + ex.Message; }
+            ShowProvider();
+            _testResult.Text = "Schlüssel entfernt.";
+        };
         _auto.IsChecked = AppSettings.Current.AiAutoName;
 
         var modelRow = new Grid { ColumnSpacing = 8 };
@@ -42,7 +51,7 @@ internal sealed class AiSetupPanel : UserControl
         _details = new StackPanel
         {
             Spacing = 10,
-            Children = { _about, _getKey, _key, _keyState, modelRow, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _test } }, _testResult, _auto },
+            Children = { _about, _getKey, _key, _keyState, _removeKey, modelRow, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _test } }, _testResult, _auto },
         };
         Content = new StackPanel
         {
@@ -77,6 +86,7 @@ internal sealed class AiSetupPanel : UserControl
         if (provider.KeyUrl != null) _getKey.NavigateUri = new Uri(provider.KeyUrl);
         _key.Visibility = _keyState.Visibility = provider.NeedsKey ? Visibility.Visible : Visibility.Collapsed;
         _key.Password = "";
+        _removeKey.Visibility = provider.NeedsKey && AiKeys.Exists(provider) ? Visibility.Visible : Visibility.Collapsed;
         _keyState.Text = AiKeys.Exists(provider) ? "Ein Schlüssel ist verschlüsselt im Windows-Benutzerkonto gespeichert. Leer lassen, um ihn zu behalten."
             : "Noch kein Schlüssel gespeichert.";
         _model.Items.Clear();

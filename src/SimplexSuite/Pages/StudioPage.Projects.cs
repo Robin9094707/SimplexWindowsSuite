@@ -309,4 +309,58 @@ public sealed partial class StudioPage
                 panel.Children.Add(new TextBlock { Text = $"{total.Name} · {TimeFormat.Format(total.Seconds, false)} · {total.Takes} Aufn.", TextWrapping = TextWrapping.Wrap });
         }
     }
+
+    /// <summary>
+    /// Legt aus einer eigenständigen Transkription eine Folge an: Die Originaldatei wird importiert und
+    /// das vorhandene Transkript (inklusive erkannter Sprecher) übernommen – es muss nichts neu erkannt werden.
+    /// </summary>
+    internal async Task<Guid?> CreateEpisodeFromTranscriptAsync(Core.Transcription.TranscriptDocument doc)
+    {
+        if (Recording || Busy) return null;
+        Guid? result = null;
+        var show = ValidShow(SelectedShow);
+        var project = new PodcastProject
+        {
+            Name = doc.Title, Host = _settings.ActiveHost.Name, ShowId = show, SortIndex = NextSortIndex(show),
+            Episode = new EpisodeMetadata { Title = doc.Title },
+            LiveTranscriptMode = "off", FinalTranscriptProvider = "off",
+        };
+        await RunWorkAsync("Datei wird als Folge übernommen …", async ct =>
+        {
+            Store.Save(project);
+            try
+            {
+                var addition = await PodcastMedia.ImportAsync(Store, project.Id, doc.SourcePath, 0, true, ct);
+                if (addition.Media.FirstOrDefault(m => m.HasVideo) is { } first)
+                {
+                    project.Timeline.Width = first.Width + first.Width % 2;
+                    project.Timeline.Height = first.Height + first.Height % 2;
+                    if (first.Fps > 0) project.Timeline.Fps = first.Fps;
+                }
+                // FFmpeg hat für die Transkription die Haupttonspur gelesen – sie bekommt das Transkript.
+                if (addition.Media.FirstOrDefault(m => m.HasAudio) is { } voice)
+                {
+                    voice.PodcastTranscript = doc.Transcript.Clone();
+                    if (doc.SpeakersDetected)
+                        voice.SpeakerNames = doc.Speakers().ToDictionary(s => s, s => doc.SpeakerName(s));
+                }
+                project.Timeline.Media.AddRange(addition.Media);
+                foreach (var track in addition.Tracks)
+                    project.TrackFor(track.PodcastKey!, track.Name, track.Kind).Clips.AddRange(track.Clips);
+                Store.Save(project);
+            }
+            catch
+            {
+                try { await DeleteEpisodeFilesAsync(project.Id); } catch { }
+                throw;
+            }
+            Project = project;
+            _settings.LastProject = project.Id;
+            SavePreferences();
+            RefreshProjectList();
+            ShowSavedLiveSpeech();
+            result = project.Id;
+        });
+        return result;
+    }
 }

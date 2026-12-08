@@ -132,17 +132,30 @@ public static class PodcastMedia
             var transcript = new Transcript();
             var speed = Math.Clamp(clip.Speed, 0.1, 16);
             double sourceEnd = clip.In + clip.Duration * speed;
+            string fallback = clip.SpeakerOverride ?? media.Speaker ?? track.Name;
+            int? runSpeaker = null;
+            void Flush()
+            {
+                if (transcript.Words.Count == 0) return;
+                // Erkannte Sprecher (mehrere Personen auf einer Spur) behalten ihren eigenen Namen.
+                string name = clip.SpeakerOverride == null && runSpeaker is int s && media.SpeakerNames != null
+                    ? media.SpeakerNames.TryGetValue(s, out var known) && !string.IsNullOrWhiteSpace(known) ? known : $"Sprecher {s + 1}"
+                    : fallback;
+                lines.AddRange(transcript.BuildLines(media.TranscriptUsesSegments ? 1 : 14).Select(l =>
+                    new SpeakerLine(l.Start, l.End, name, l.Text, track.Id) { Words = l.Words.ToArray(), ClipId = clip.Id, SegmentTiming = media.TranscriptUsesSegments }));
+                transcript = new Transcript();
+            }
             foreach (var word in media.PodcastTranscript.Words)
             {
                 var middle = (word.Start + word.End) / 2;
                 if (middle < clip.In || middle >= sourceEnd) continue;
+                if (media.SpeakerNames != null && word.Speaker != runSpeaker) { Flush(); runSpeaker = word.Speaker; }
                 var copied = word.Clone();
                 copied.Start = clip.Start + (Math.Max(clip.In, word.Start) - clip.In) / speed;
                 copied.End = clip.Start + (Math.Min(sourceEnd, word.End) - clip.In) / speed;
                 transcript.Words.Add(copied);
             }
-            lines.AddRange(transcript.BuildLines(media.TranscriptUsesSegments ? 1 : 14).Select(l =>
-                new SpeakerLine(l.Start, l.End, clip.SpeakerOverride ?? media.Speaker ?? track.Name, l.Text, track.Id) { Words = l.Words.ToArray(), ClipId = clip.Id, SegmentTiming = media.TranscriptUsesSegments }));
+            Flush();
         }
         return lines.OrderBy(l => l.Start).ThenBy(l => l.Speaker, StringComparer.CurrentCulture).ToArray();
     }

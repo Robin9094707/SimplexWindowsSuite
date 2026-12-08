@@ -2,6 +2,7 @@ using System.Diagnostics;
 using CommunityToolkit.WinUI.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using SimplexSuite.Controls;
 using SimplexSuite.Core.Common;
 using SimplexSuite.Core.Media;
 using SimplexSuite.Core.Podcast;
@@ -191,17 +192,57 @@ public sealed partial class SettingsPage : Page
 
     private void RefreshSpeakerModels()
     {
-        SpeakerModelButton.IsEnabled = !PodcastSpeakers.ModelsInstalled;
-        SpeakerModelButton.Content = PodcastSpeakers.ModelsInstalled ? "Installiert" : "Modelle herunterladen";
+        SpeakerModelButton.IsEnabled = true;
+        SpeakerModelButton.Content = PodcastSpeakers.ModelsInstalled ? "Entfernen" : "Modelle herunterladen";
     }
 
     private async void SpeakerModels_Click(object sender, RoutedEventArgs e)
     {
+        if (PodcastSpeakers.ModelsInstalled)
+        {
+            if (!await Ui.ConfirmAsync("Sprechererkennung entfernen?", "Die beiden Modelle (≈ 31 MB) werden gelöscht. Bereits erkannte Sprecher in Transkripten bleiben erhalten.", "Entfernen")) return;
+            try { SpeakerDiarization.Delete(); }
+            catch (Exception ex) { Ui.Error("Sprechererkennung entfernen", ex); }
+            RefreshSpeakerModels();
+            return;
+        }
         SpeakerModelButton.IsEnabled = false;
         SpeakerModelButton.Content = "Wird heruntergeladen …";
         try { await PodcastSpeakers.InstallModelsAsync(CancellationToken.None); }
         catch (Exception ex) { Ui.Error("Sprechermodelle herunterladen", ex); }
         finally { RefreshSpeakerModels(); }
+    }
+
+    private async void HardwareCheck_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new HardwareCheckPanel { Width = 520 };
+        panel.Applied += BuildModels;
+        await Ui.ShowDialogAsync(new ContentDialog { Title = "PC prüfen & Modelle empfehlen", Content = panel, CloseButtonText = "Schließen" });
+        if (panel.Downloading) App.MainWindow?.ShowMessage("Download läuft weiter", "Die Modelle werden im Hintergrund fertig geladen.", InfoBarSeverity.Informational);
+        BuildModels();
+        RefreshSpeakerModels();
+    }
+
+    private void Onboarding_Click(object sender, RoutedEventArgs e) => App.MainWindow?.ShowOnboarding();
+
+    private async void ResetSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var studio = App.MainWindow?.Studio;
+        if (studio == null || studio.Recording || studio.Busy) { await Ui.InfoAsync("Gerade nicht möglich", "Warte, bis Aufnahme oder Verarbeitung im Studio fertig sind."); return; }
+        if (!await Ui.ConfirmWithWordAsync("Einstellungen zurücksetzen?",
+                "App-Einstellungen, Mikrofonprofile, Tastenkürzel, Soundboard-Belegung und gespeicherte KI-Schlüssel werden gelöscht. " +
+                "Folgen, Projekte, Aufnahmen, Transkripte und heruntergeladene Modelle bleiben erhalten. Danach startet das Studio neu.",
+                "zurücksetzen", "Zurücksetzen")) return;
+        try
+        {
+            studio.ResetStudioPreferences();
+            foreach (var provider in PodcastAi.Providers)
+                if (AiKeys.Exists(provider)) AiKeys.Delete(provider);
+            if (OpenAiKey.Exists) OpenAiKey.Delete();
+            AppSettings.Reset();
+            App.MainWindow?.RestartApp();
+        }
+        catch (Exception ex) { Ui.Error("Zurücksetzen", ex); }
     }
 
     private async Task DownloadAsync(WhisperModelInfo m)

@@ -10,7 +10,7 @@ public sealed class AppSettings
     public string Backdrop { get; set; } = "Mica";          // Mica | MicaAlt | Acrylic | None
     public string? FfmpegPath { get; set; }
     public string WhisperModel { get; set; } = "ggml-base.bin";
-    public string WhisperLiveModel { get; set; } = "ggml-tiny.bin";
+    public string WhisperLiveModel { get; set; } = "ggml-base-q5_1.bin";
     public string? WhisperEditorModel { get; set; }
     public string? WhisperCaptionModel { get; set; }
     public string RetakeDenoiseModel { get; set; } = "standard";
@@ -29,6 +29,14 @@ public sealed class AppSettings
     public string FillerWords { get; set; } = "äh, ähm, äähm, öh, öhm, hm, hmm, mhm, ehm, uh, um, uhm, erm";
     /// <summary>Optionaler KI-Anbieter für Zusammenfassungen und Namensvorschläge ("off" = keiner).</summary>
     public string AiProvider { get; set; } = "off";
+    /// <summary>Beim Podcast-Export Untertitel und Liedtext mitliefern.</summary>
+    public bool ExportSubtitles { get; set; } = true;
+    /// <summary>Einrichtungsassistent beim ersten Start abgeschlossen.</summary>
+    public bool OnboardingDone { get; set; }
+    /// <summary>Vom Hardware-Check gemessene Rechenleistung (GFLOPS), 0 = noch nicht gemessen.</summary>
+    public double MeasuredGflops { get; set; }
+    /// <summary>Sprechererkennung beim Transkribieren vorhandener Dateien.</summary>
+    public bool DetectSpeakers { get; set; } = true;
     /// <summary>Gewähltes Modell je Anbieter.</summary>
     public Dictionary<string, string> AiModels { get; set; } = new();
     /// <summary>Nach dem Transkribieren Spuren, Aufnahmen und Kapitel automatisch benennen.</summary>
@@ -42,6 +50,13 @@ public sealed class AppSettings
 
     private static AppSettings? _current;
     public static AppSettings Current => _current ??= Load();
+
+    /// <summary>Alle Einstellungen auf Werkszustand (Datenordner und Folgen bleiben unberührt).</summary>
+    public static void Reset()
+    {
+        _current = new AppSettings();
+        _current.Save();
+    }
 
     public static AppSettings Load()
     {

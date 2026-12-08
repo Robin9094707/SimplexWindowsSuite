@@ -145,7 +145,7 @@ public static class WhisperModels
         catch { return false; }
     }
 
-    private static async Task DownloadFileAsync(HttpClient http, string url, string destination, long? exact, long minimum,
+    internal static async Task DownloadFileAsync(HttpClient http, string url, string destination, long? exact, long minimum,
         long previous, long? overall, System.Diagnostics.Stopwatch watch, IProgress<ModelDownload>? progress, CancellationToken token)
     {
         using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);

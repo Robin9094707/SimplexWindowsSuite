@@ -159,7 +159,11 @@ public sealed partial class StudioPage
                 if (line.IsPending) _liveDrafts[id] = line;
                 else _liveDrafts.Remove(id);
             }
-            if (!line.IsPending && !string.IsNullOrWhiteSpace(line.Text)) _liveLines.Add(line);
+            if (!line.IsPending && !string.IsNullOrWhiteSpace(line.Text))
+            {
+                _liveLines.Add(line);
+                _stage?.AddLine(line.Speaker, line.Text);
+            }
             RenderLiveRows(_liveLines.TakeLast(12).Concat(_liveDrafts.Values).OrderBy(l => l.At).TakeLast(4).Select(DisplayLiveLine));
             LiveSummaryButton.IsEnabled = _summaryRequest == null && _liveLines.Count > 0;
         });

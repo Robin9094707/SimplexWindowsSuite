@@ -40,6 +40,8 @@ public sealed partial class MainWindow : Window
                 _pendingFile = null;
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => OpenFile(file));
             }
+            if (!AppSettings.Current.OnboardingDone && _pendingFile == null)
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ShowOnboarding);
             if (_pendingPage != null)
             {
                 var p = _pendingPage;
@@ -162,6 +164,7 @@ public sealed partial class MainWindow : Window
     {
         EditorNav.IsEnabled = enabled && _pages.TryGetValue("studio", out var page) && page is StudioPage { Project: not null };
         ProjectsNav.IsEnabled = enabled;
+        TranscribeNav.IsEnabled = enabled;
         if (NavView.SettingsItem is NavigationViewItem settings) settings.IsEnabled = enabled;
     }
 
@@ -223,7 +226,7 @@ public sealed partial class MainWindow : Window
             tag = "studio";
         if (tag == "editor" && (!_pages.TryGetValue("studio", out current) || current is not StudioPage { Project: not null }))
             tag = "studio";
-        if (tag is not ("studio" or "editor" or "settings" or "projects")) tag = "studio";
+        if (tag is not ("studio" or "editor" or "settings" or "projects" or "transcribe")) tag = "studio";
         if (ContentFrame.Content is VideoPage oldEditor && tag != "editor" && !oldEditor.Suspend())
         {
             if (!ReferenceEquals(NavView.SelectedItem, EditorNav)) NavView.SelectedItem = EditorNav;
@@ -236,6 +239,7 @@ public sealed partial class MainWindow : Window
                 "editor" => new VideoPage(),
                 "settings" => new SettingsPage(),
                 "projects" => new ProjectsPage(),
+                "transcribe" => new TranscribePage(),
                 _ => new StudioPage(),
             };
             _pages[tag] = page;
@@ -243,7 +247,14 @@ public sealed partial class MainWindow : Window
         }
         if (page is VideoPage editor) editor.OpenManaged(Studio.Project!, Studio.Store);
         if (!ReferenceEquals(ContentFrame.Content, page)) ContentFrame.Content = page;
-        var item = tag == "settings" ? NavView.SettingsItem : tag == "editor" ? EditorNav : tag == "projects" ? ProjectsNav : StudioNav;
+        var item = tag switch
+        {
+            "settings" => NavView.SettingsItem,
+            "editor" => EditorNav,
+            "projects" => ProjectsNav,
+            "transcribe" => TranscribeNav,
+            _ => (object)StudioNav,
+        };
         if (!ReferenceEquals(NavView.SelectedItem, item)) NavView.SelectedItem = item;
     }
 
@@ -261,6 +272,47 @@ public sealed partial class MainWindow : Window
         if (!NavView.IsLoaded) { _pendingFile = path; return; }
         Navigate("studio");
         _ = Studio.ImportAsync(path, video: true);
+    }
+
+    private bool _wasMaximized;
+
+    /// <summary>Legt eine Ansicht über das ganze Fenster (Bühne, Einrichtung) – optional im Vollbild.</summary>
+    internal void ShowOverlay(UIElement element, bool fullScreen)
+    {
+        if (RootGrid.Children.Contains(element)) return;
+        Grid.SetRowSpan((FrameworkElement)element, 2);
+        RootGrid.Children.Add(element);
+        if (fullScreen)
+        {
+            _wasMaximized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+        }
+        if (element is Control control) control.Focus(FocusState.Programmatic);
+    }
+
+    internal void HideOverlay(UIElement element)
+    {
+        RootGrid.Children.Remove(element);
+        if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+        {
+            AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            if (_wasMaximized && AppWindow.Presenter is OverlappedPresenter presenter) presenter.Maximize();
+        }
+    }
+
+    /// <summary>Einrichtungsassistent (beim ersten Start oder aus den Einstellungen).</summary>
+    internal void ShowOnboarding()
+    {
+        if (RootGrid.Children.OfType<Controls.OnboardingView>().Any()) return;
+        var view = new Controls.OnboardingView();
+        view.Finished += page =>
+        {
+            HideOverlay(view);
+            AppSettings.Current.OnboardingDone = true;
+            AppSettings.Current.Save();
+            if (page != null) Navigate(page);
+        };
+        ShowOverlay(view, fullScreen: false);
     }
 
     public void ShowMessage(string title, string message, InfoBarSeverity severity = InfoBarSeverity.Success)

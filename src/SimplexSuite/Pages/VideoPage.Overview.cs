@@ -1,3 +1,5 @@
+using SimplexSuite.Core.Transcription;
+using SimplexSuite.Controls;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -267,44 +269,27 @@ public sealed partial class VideoPage
         catch (Exception ex) { Ui.Error("Zusammenfassung exportieren", ex); }
     }
 
+    /// <summary>Transkript der ganzen Folge sowie je Sprecher und je Spur – Grundlage für Export und Zwischenablage.</summary>
+    internal IReadOnlyList<TranscriptScope> TranscriptScopes()
+    {
+        var lines = Core.Podcast.PodcastMedia.SpeakerLines(_project);
+        TranscriptEntry Entry(Core.Podcast.SpeakerLine line) => new(line.Start, line.End, line.Speaker, line.Text) { Words = line.Words };
+        var scopes = new List<TranscriptScope> { new("Komplette Folge", lines.Select(Entry).ToArray()) };
+        foreach (var speaker in lines.Select(l => l.Speaker).Distinct().Order())
+            scopes.Add(new($"Sprecher · {speaker}", lines.Where(l => l.Speaker == speaker).Select(Entry).ToArray()));
+        foreach (var track in _project.Tracks.Where(t => lines.Any(l => l.TrackId == t.Id)))
+            scopes.Add(new($"Spur · {track.Name}", lines.Where(l => l.TrackId == track.Id).Select(Entry).ToArray()));
+        return scopes;
+    }
+
     private async void ExportProtocol_Click(object sender, RoutedEventArgs e)
     {
         if (Busy || _podcast is not { } episode) return;
-        if (_overviewLines.Count == 0) { await Ui.InfoAsync("Protokoll", "Für diese Folge ist noch kein Transkript vorhanden."); return; }
-        var filters = new List<(string Name, string? Speaker, Guid? Track)> { ("Komplette Folge", null, null) };
-        filters.AddRange(_overviewLines.Select(x => x.Speaker).Distinct().Order().Select(name => ($"Sprecher · {name}", (string?)name, (Guid?)null)));
-        filters.AddRange(_project.Tracks.Where(t => _overviewLines.Any(l => l.TrackId == t.Id))
-            .Select(t => ($"Spur / Mikrofon · {t.Name}", (string?)null, (Guid?)t.Id)));
-        var select = new ComboBox { Header = "Exportbereich", ItemsSource = filters.Select(f => f.Name).ToArray(), SelectedIndex = 0 };
-        var summary = new CheckBox { Content = "Zusammenfassung anhängen", IsChecked = episode.SummaryMarkdown != null,
-            IsEnabled = episode.SummaryMarkdown != null };
-        select.SelectionChanged += (_, _) => summary.IsEnabled = select.SelectedIndex == 0 && episode.SummaryMarkdown != null;
-        if (await Ui.ShowDialogAsync(new ContentDialog
-        {
-            Title = "Podcast-Protokoll exportieren",
-            Content = new StackPanel { Spacing = 8, Children = { select, summary } },
-            PrimaryButtonText = "Datei speichern …", CloseButtonText = "Abbrechen",
-        }) != ContentDialogResult.Primary) return;
-        try
-        {
-            var filter = filters[select.SelectedIndex];
-            var path = await Ui.PickSaveFileAsync(FileSafeName(episode.Name) + "-Protokoll", ("Text", ".txt"), ("Markdown", ".md"));
-            if (path == null) return;
-            bool markdown = Path.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase);
-            var contents = new System.Text.StringBuilder();
-            contents.AppendLine((markdown ? "# " : "") + episode.Name).AppendLine(filter.Name).AppendLine();
-            foreach (var line in _overviewLines.Where(l => (filter.Track == null || l.TrackId == filter.Track) &&
-                (filter.Speaker == null || l.Speaker == filter.Speaker)))
-                contents.AppendLine(line.Display).AppendLine();
-            if (summary.IsChecked == true && filter.Speaker == null && filter.Track == null)
-                contents.AppendLine(markdown ? "## Zusammenfassung" : "Zusammenfassung").AppendLine()
-                    .AppendLine(markdown ? episode.SummaryMarkdown : System.Text.RegularExpressions.Regex.Replace(
-                        episode.SummaryMarkdown ?? "", @"(?m)^#{1,6}\s+|\*\*|__", ""));
-            await File.WriteAllTextAsync(path, contents.ToString());
-            Ui.Success("Protokoll exportiert", Path.GetFileName(path));
-        }
-        catch (Exception ex) { Ui.Error("Protokoll exportieren", ex); }
-
+        var header = new List<string> { $"Länge {TranscriptExport.Time(_project.Duration, _project.Duration >= 3600)}" };
+        var speakers = Core.Podcast.PodcastMedia.SpeakerLines(_project).Select(l => l.Speaker).Distinct().ToArray();
+        if (speakers.Length > 0) header.Add("Mit " + string.Join(", ", speakers));
+        header.Add("Erstellt am " + DateTime.Now.ToString("d. MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("de-DE")));
+        await TranscriptExportPanel.ShowAsync(TranscriptScopes(), episode.Name, FileSafeName(episode.Name) + "-Transkript", header);
     }
 
     private async void DeleteSummary_Click(object sender, RoutedEventArgs e)

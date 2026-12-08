@@ -101,7 +101,10 @@
                 <AppBarButton Label="Metadaten &amp; Cover …" Click="EditMetadata_Click">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE8B9;" /></AppBarButton.Icon>
                 </AppBarButton>
-                <AppBarButton Label="Untertitel als SRT speichern …" Click="ExportSrt_Click">
+                <AppBarButton Label="Transkript exportieren / kopieren …" Click="ExportProtocol_Click">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE8A5;" /></AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton Label="Untertitelspur als SRT speichern …" Click="ExportSrt_Click">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE792;" /></AppBarButton.Icon>
                 </AppBarButton>
                 <AppBarButton Label="Aktuelles Bild speichern …" Click="SaveFrame_Click">
@@ -212,7 +215,7 @@
                             <CommandBar DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
                                 <AppBarButton Label="Satz hören" Click="ListenLine_Click" />
                                 <AppBarButton Label="Sprecher hören" Click="ListenSpeaker_Click" />
-                                <AppBarButton Label="Protokoll" Click="ExportProtocol_Click" />
+                                <AppBarButton Label="Transkript exportieren" Click="ExportProtocol_Click" ToolTipService.ToolTip="Als Word, Text, Untertitel oder in die Zwischenablage – Rohtext, Protokoll oder mit Zeitstempeln" />
                             </CommandBar>
                         </StackPanel>
                         <ListView x:Name="TranscriptList" Grid.Row="2" SelectionChanged="TranscriptLine_Changed" />

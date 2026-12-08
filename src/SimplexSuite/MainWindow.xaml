@@ -39,6 +39,10 @@
                 <NavigationViewItem x:Name="EditorNav" Content="Schnitt &amp; Export" Tag="editor">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8C6;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="TranscribeNav" Content="Transkribieren" Tag="transcribe"
+                                    ToolTipService.ToolTip="Vorhandene Podcasts, Videos und Sprachaufnahmen lokal in Text verwandeln">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D2;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
             </NavigationView.MenuItems>
 
             <Grid>
