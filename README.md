@@ -4,7 +4,7 @@ Das Podcast-Studio für die Lebenshilfe Duisburg. Windows 10 (ab 1809) und Windo
 
 ## Start
 
-Unter [Releases](https://github.com/Robin9094707/SimplexWindowsSuite/releases) die Datei `LassMalQuatschen-Portable-…-x64.exe` herunterladen und öffnen. Die EXE entpackt beim ersten Start ihre Laufzeit in das Benutzerverzeichnis. Administratorrechte sind nicht erforderlich. Alternativ die ZIP entpacken und darin `LassMalQuatschenPodcast.exe` öffnen.
+Unter [Releases](https://github.com/Robin9094707/SimplexWindowsSuite/releases) gibt es zwei Wege: **`LassMalQuatschen-Setup-…-x64.exe`** installiert die App ohne Administratorrechte mit Startmenü- und Desktop-Verknüpfung (Deinstallation über Windows-Einstellungen, Podcasts bleiben erhalten). Oder die Datei `LassMalQuatschen-Portable-…-x64.exe` herunterladen und öffnen. Die EXE entpackt beim ersten Start ihre Laufzeit in das Benutzerverzeichnis. Administratorrechte sind nicht erforderlich. Alternativ die ZIP entpacken und darin `LassMalQuatschenPodcast.exe` öffnen.
 
 Entwicklungsstände baut [GitHub Actions](https://github.com/Robin9094707/SimplexWindowsSuite/actions). Unter einem erfolgreichen Lauf liegt das Artefakt **LassMalQuatschen-Windows-x64**. **Einstellungen → Nach Updates suchen** prüft veröffentlichte Releases. Öffne eine neue EXE nach dem Schließen des laufenden Studios.
 
@@ -55,6 +55,15 @@ Unter **Aufnahme → Transkription & OpenAI für dieses Projekt** lässt sich ei
 Für OpenAI den Schlüssel unter **Einstellungen** hinterlegen und die Folge freigeben. Windows DPAPI verschlüsselt den Schlüssel für das aktuelle Benutzerkonto. Der Live-Modus sendet nur in ausdrücklich dafür eingestellten Folgen kurze Audioabschnitte pro Mikrofon an `gpt-4o-mini-transcribe`. GPT-6 Luna erstellt vorläufige oder abschließende Markdown-Zusammenfassungen aus dem Transkript mit Sprecherbezeichnungen und Zeitmarken. Beim optionalen automatischen Zwischenstand ist der Abstand ungefähr drei Minuten. API-Nutzung wird separat abgerechnet.
 
 Einzelne Whisper-Modelle lassen sich in den Einstellungen entfernen und erneut laden. Heruntergeladene MB und MB/s stehen neben dem Fortschrittsbalken. Projekt- und Transkriptdateien bleiben beim Update am bisherigen Speicherort.
+
+## Neu in 2.6
+
+- **Projekte und Folgen**: Ein Projekt (z. B. „Lass mal quatschen Podcast“) bündelt beliebig viele Folgen mit Cover, Metadaten-Vorlage und Standard-Jingles. Folgen lassen sich benennen, nach Nummer, Hand, Datum, Name oder Länge sortieren, zwischen Projekten verschieben und nur mit Bestätigungswort löschen. Die Schnittfläche merkt sich Position und Zoom.
+- **Intro & Outro je Projekt**: Jingles werden automatisch an Anfang und Ende jeder Folge gesetzt – mit Lautstärke, Ein-/Ausblenden, Überlappung und optionalem Leiserwerden unter der Stimme. Im Schnitt unter **Intro & Outro** je Folge anpassbar.
+- **Tastenkürzel**: Sounds, Jingles, Marken, Stummschalten, „alle Sounds stoppen“ und Aufnahme starten/stoppen frei belegen – auch während der Aufnahme systemweit. Fertige Belegungen für Stream Deck, Ziffernblock, F13–F24 und Alt-Tasten.
+- **Mikrofon-Assistent**: Geführter Test (Stille + Vorlesen) prüft Grundrauschen, Brummen, Rauschunterdrückung, Pegel, Übersteuern, Bassanteil, Bandbreite und gibt eine Note mit konkreten Tipps.
+- **Optionale KI (meist kostenlos)**: Google Gemini, Groq, Mistral, OpenRouter, Cerebras, lokales Ollama oder OpenAI. Fasst Folgen zusammen, benennt Spuren nach Sprechern, gibt Aufnahmen und Kapiteln Titel und schlägt Titel und Shownotes vor. Alles nur auf Knopfdruck, Vorschläge vor dem Übernehmen prüfbar. Einrichtung unter **Einstellungen → KI-Assistent**.
+- **Installer**: Neben Portable-EXE und ZIP gibt es jetzt ein Setup. Updates aus der App heraus funktionieren in beiden Varianten.
 
 ## Neu in 2.5
 

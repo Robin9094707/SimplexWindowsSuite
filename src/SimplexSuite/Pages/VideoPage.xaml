@@ -44,6 +44,12 @@
             <AppBarButton Label="Pausen &amp; Füllwörter" Click="Cleanup_Click" ToolTipService.ToolTip="Lange Pausen kürzen und äh/ähm entfernen – anhand des Transkripts">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE8F7;" /></AppBarButton.Icon>
             </AppBarButton>
+            <AppBarButton Label="Intro &amp; Outro" Click="Jingles_Click" ToolTipService.ToolTip="Jingles des Projekts an Anfang und Ende setzen – mit Blenden und Absenken unter der Stimme">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE8D6;" /></AppBarButton.Icon>
+            </AppBarButton>
+            <AppBarButton Label="KI-Assistent" Click="AiAssistant_Click" ToolTipService.ToolTip="Optional: Spuren, Aufnahmen und Kapitel benennen, Titel und Shownotes vorschlagen, zusammenfassen">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE945;" /></AppBarButton.Icon>
+            </AppBarButton>
             <AppBarButton Label="Kapitel" Click="Chapters_Click" ToolTipService.ToolTip="Kapitelmarken bearbeiten · M setzt eine Marke am Abspielkopf">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE7C1;" /></AppBarButton.Icon>
             </AppBarButton>

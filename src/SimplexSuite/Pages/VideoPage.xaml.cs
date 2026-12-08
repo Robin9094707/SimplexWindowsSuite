@@ -747,11 +747,14 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         _mediaCache.Clear();
         _dirty = false;
         Timeline.Project = _project;
-        Timeline.Playhead = 0;
+        // Dort weitermachen, wo zuletzt geschnitten wurde.
+        Timeline.Playhead = Math.Clamp(project.EditorPlayhead, 0, Math.Max(0, _project.Duration));
         ProjectNameText.Text = project.Name;
         SetOverview(true);
         RefreshTranscriptPane();
-        Timeline.ResetZoom();
+        if (project.EditorZoom > 0) Timeline.PixelsPerSecond = project.EditorZoom;
+        else Timeline.ResetZoom();
+        if (project.EditorPlayhead > 0) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Timeline.EnsurePlayheadVisible());
         RebuildMediaList();
         BuildInspector();
         UpdateTime();
@@ -771,6 +774,8 @@ public sealed partial class VideoPage : Page, IClosableEditor, IDisposable
         try
         {
             _podcast.Timeline = _project;
+            _podcast.EditorPlayhead = Timeline.Playhead;
+            _podcast.EditorZoom = Timeline.PixelsPerSecond;
             _store.Save(_podcast);
             _loadedModified = _podcast.Modified;
             _dirty = false;

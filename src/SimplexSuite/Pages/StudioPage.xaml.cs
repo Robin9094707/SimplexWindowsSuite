@@ -25,7 +25,7 @@ public sealed partial class StudioPage : Page, IDisposable
     private readonly List<(SoundPad Sound, string File, double At)> _soundEvents = new();
     private readonly Dictionary<string, string> _takeSounds = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(85) };
-    private StreamDeckKeys? _keys;
+    private GlobalHotkeys? _keys;
     private PodcastCapture? _capture;
     private CancellationTokenSource? _work;
     private bool _form;
@@ -69,7 +69,8 @@ public sealed partial class StudioPage : Page, IDisposable
             RefreshProjectList();
             await RecoverAfterCrashAsync();
             PodcastBackupService.RunDailyIfDue(Store);
-            _keys = new StreamDeckKeys(App.MainWindow!.Hwnd, TriggerSound);
+            _keys = new GlobalHotkeys(App.MainWindow!.Hwnd, OnHotkey);
+            ApplyHotkeys();
             BuildSounds();
             _timer.Start();
             RefreshMicrophones();
@@ -431,14 +432,49 @@ public sealed partial class StudioPage : Page, IDisposable
         catch (Exception ex) { Ui.Error("Podcast öffnen", ex); RefreshProjectList(); }
     }
 
-    internal async Task<bool> CreateAsync()
+    /// <summary>Neue Folge anlegen – im gewählten Projekt, mit der nächsten freien Folgennummer.</summary>
+    internal async Task<bool> CreateAsync(Guid? inShow = null)
     {
-        string? name = (await Ui.InputAsync("Neuer Podcast", "Titel der Folge"))?.Trim();
-        if (string.IsNullOrEmpty(name)) return false;
+        var shows = _settings.Shows.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).Select(f => new ProjectFilter(f.Id, f.Name))
+            .Append(new ProjectFilter(null, "Ohne Projekt")).ToArray();
+        var preselect = inShow ?? SelectedShow;
+        var showBox = new ComboBox { Header = "Projekt", ItemsSource = shows, HorizontalAlignment = HorizontalAlignment.Stretch,
+            SelectedItem = shows.FirstOrDefault(f => f.Show == ValidShow(preselect)) ?? (shows.Length > 1 ? shows[0] : shows[^1]) };
+        var number = new NumberBox { Header = "Folge Nr.", Minimum = 0, Maximum = 9999, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var name = new TextBox { Header = "Titel der Folge", PlaceholderText = "z. B. Urlaub, Pannen und Pläne" };
+        void Suggest()
+        {
+            var target = (showBox.SelectedItem as ProjectFilter)?.Show;
+            var numbers = Store.List().Where(e => e.ShowId == target).Select(e => e.EpisodeNumber ?? 0).ToArray();
+            number.Value = numbers.Length == 0 ? 1 : numbers.Max() + 1;
+        }
+        showBox.SelectionChanged += (_, _) => Suggest();
+        Suggest();
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        Grid.SetColumn(number, 1);
+        row.Children.Add(showBox);
+        row.Children.Add(number);
+        var dialog = new ContentDialog
+        {
+            Title = "Neue Folge",
+            Content = new StackPanel { Spacing = 12, Width = 420, Children = { row, name,
+                new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Ui.ThemeBrush("TextFillColorSecondaryBrush"),
+                    Text = shows.Length == 1 ? "Tipp: Lege mit „Neues Projekt“ deine Sendung an – Cover, Metadaten und Jingles gelten dann für jede Folge."
+                        : "Cover, Metadaten und Intro/Outro kommen automatisch aus dem Projekt." } } },
+            PrimaryButtonText = "Anlegen", CloseButtonText = "Abbrechen", DefaultButton = ContentDialogButton.Primary,
+        };
+        name.Loaded += (_, _) => name.Focus(FocusState.Programmatic);
+        if (await Ui.ShowDialogAsync(dialog) != ContentDialogResult.Primary) return false;
+        var show = (showBox.SelectedItem as ProjectFilter)?.Show;
+        int? episodeNumber = double.IsNaN(number.Value) || number.Value <= 0 ? null : (int)number.Value;
+        string title = name.Text.Trim();
+        if (title.Length == 0) title = episodeNumber is { } n ? $"Folge {n}" : $"Folge vom {DateTime.Now:dd.MM.yyyy}";
         var created = new PodcastProject
         {
-            Name = name, Host = _settings.ActiveHost.Name,
-            FolderId = (FolderBox.SelectedItem as ProjectFilter)?.Folder,
+            Name = title, Host = _settings.ActiveHost.Name, ShowId = show, SortIndex = NextSortIndex(show),
+            Episode = new EpisodeMetadata { Title = title, Episode = episodeNumber },
             LiveTranscriptMode = "off", FinalTranscriptProvider = "off",
         };
         Store.Save(created);
@@ -446,6 +482,7 @@ public sealed partial class StudioPage : Page, IDisposable
         _settings.LastProject = created.Id;
         SavePreferences();
         RefreshProjectList();
+        FolderBox.SelectedItem = FolderBox.Items.OfType<ProjectFilter>().FirstOrDefault(f => !f.All && f.Show == show && (show != null || f.Name == "Ohne Projekt"));
         ShowSavedLiveSpeech();
         return true;
     }
@@ -459,7 +496,7 @@ public sealed partial class StudioPage : Page, IDisposable
     internal async Task RenameProjectAsync(Guid id)
     {
         var project = Project?.Id == id ? Project : Store.Load(id);
-        string? name = (await Ui.InputAsync("Podcast umbenennen", "Titel der Folge", project.Name))?.Trim();
+        string? name = (await Ui.InputAsync("Folge umbenennen", "Titel der Folge", project.Name))?.Trim();
         if (string.IsNullOrEmpty(name) || name == project.Name) return;
         string previous = project.Name;
         try
@@ -474,20 +511,28 @@ public sealed partial class StudioPage : Page, IDisposable
     internal async Task DeleteProjectAsync(Guid id)
     {
         var project = Project?.Id == id ? Project : Store.Load(id);
-        if (!await Ui.ConfirmAsync("Podcast löschen?", $"„{project.Name}“ wird zusammen mit seinen Aufnahmen in „Gelöschte Projekte“ verschoben.", "Löschen")) return;
+        if (!await Ui.ConfirmWithWordAsync("Folge löschen?",
+                $"„{project.Name}“ wird zusammen mit Aufnahmen und Schnitt in „Gelöschte Projekte“ im Datenordner verschoben. Von dort kannst du sie notfalls zurückholen.",
+                "löschen", "Folge löschen")) return;
         try
         {
-            Store.Delete(project.Id);
-            if (Project?.Id == project.Id)
-            {
-                App.MainWindow?.ReleaseEditor();
-                Project = null;
-                _settings.LastProject = null;
-                SavePreferences();
-            }
+            await DeleteEpisodeFilesAsync(project.Id);
             RefreshProjectList();
         }
-        catch (Exception ex) { Ui.Error("Podcast löschen", ex); }
+        catch (Exception ex) { Ui.Error("Folge löschen", ex); }
+    }
+
+    private Task DeleteEpisodeFilesAsync(Guid id)
+    {
+        Store.Delete(id);
+        if (Project?.Id == id)
+        {
+            App.MainWindow?.ReleaseEditor();
+            Project = null;
+            _settings.LastProject = null;
+            SavePreferences();
+        }
+        return Task.CompletedTask;
     }
 
     private void Folder_Click(object sender, RoutedEventArgs e) => OpenProjectDirectory();
@@ -508,7 +553,7 @@ public sealed partial class StudioPage : Page, IDisposable
         EditorButton.Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
         MarkerButton.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
         if (!recording) MarkerLabel.Text = "Kapitelmarke";
-        SoundcheckButton.IsEnabled = BitDepthBox.IsEnabled = CountdownBox.IsEnabled = !recording && !busy && !_checkingLevels;
+        SoundcheckButton.IsEnabled = MicAssistantButton.IsEnabled = BitDepthBox.IsEnabled = CountdownBox.IsEnabled = !recording && !busy && !_checkingLevels;
         if (recording || _stopping) CameraColumn.Width = new GridLength(0);
         else CameraColumn.Width = StudioContent.Width < 890 ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
         ActiveEpisodeTitle.Text = Project?.Name ?? "Aufnahmestudio";
@@ -581,7 +626,7 @@ public sealed partial class StudioPage : Page, IDisposable
                 return;
             if (!await CountdownAsync()) return;
             if (Recording || Busy || Project == null) return;
-            _takeBase = Project.Timeline.Duration;
+            _takeBase = PodcastJingles.ContentEnd(Project.Timeline);
             _takeMarkers.Clear();
             _diskText = "";
             _diskWarned = false;
@@ -651,6 +696,12 @@ public sealed partial class StudioPage : Page, IDisposable
                 project.AddMedia(project.TrackFor("sounds", "Soundeffekte", TrackKind.Audio), file, effect.Name,
                     new MediaInfo { HasAudio = true, Kind = MediaKind.Audio, Duration = effect.Duration }, _takeBase + at);
             StoreTakeMarkers(project);
+            // Intro/Outro des Projekts automatisch (neu) setzen – das Outro wandert ans Ende der neuen Aufnahme.
+            if (_settings.ShowFor(project.ShowId)?.Jingles is { AutoApply: true } jingles && jingles.HasAny)
+            {
+                try { PodcastJingles.Apply(project, jingles); }
+                catch (Exception ex) { App.MainWindow?.ShowError("Jingles", ex.Message); }
+            }
             var devices = _microphones.ToDictionary(m => m.Id, m => m.Name);
             var recording = new PodcastRecording(take.Id, captures.Select(c => c.Offset + c.Info.Duration).DefaultIfEmpty(0).Max(),
                 captures.Where(c => c.Voice).Select(c => new RecordingMicrophone(c.Name, c.Key[4..],
@@ -833,6 +884,17 @@ public sealed partial class StudioPage : Page, IDisposable
                 if (choice != ContentDialogResult.Primary) return;
             }
 
+            await ImportSoundAsync(slot);
+        }
+        catch (Exception ex) { Ui.Error("Sound zuweisen", ex); }
+    }
+
+    /// <summary>Datei wählen und als Sound auf einen Platz legen – ohne Rückfrage-Dialog (auch aus dem Kürzel-Editor nutzbar).</summary>
+    internal async Task ImportSoundAsync(int slot)
+    {
+        if (Recording || Busy) return;
+        try
+        {
             var path = await Ui.PickOpenFileAsync(MediaExtensions);
             if (path == null) return;
             await RunWorkAsync("Sound wird vorbereitet …", async ct =>
@@ -859,7 +921,6 @@ public sealed partial class StudioPage : Page, IDisposable
 
     private void TriggerSound(int slot)
     {
-        if (slot == StreamDeckKeys.MarkerKey) { AddTakeMarker(); return; }
         if (!_started || Busy) return;
         var sound = _settings.Sounds.FirstOrDefault(s => s.Slot == slot);
         if (sound == null) return;
@@ -880,18 +941,6 @@ public sealed partial class StudioPage : Page, IDisposable
             _soundPlayer.Play(sound.File);
         }
         catch (Exception ex) { App.MainWindow?.ShowError("Sound abspielen", ex.Message); }
-    }
-
-    private async void Hotkeys_Click(object sender, RoutedEventArgs e)
-    {
-        var available = _keys?.Available ?? Array.Empty<int>();
-        var missing = Enumerable.Range(1, 8).Append(StreamDeckKeys.MarkerKey).Except(available)
-            .Select(k => k == StreamDeckKeys.MarkerKey ? "M" : k.ToString()).ToArray();
-        string extra = missing.Length == 0 ? "" : $"\n\nWindows konnte diese Tasten nicht registrieren: {string.Join(", ", missing)}.";
-        await Ui.InfoAsync("Stream Deck",
-            "Lege im Stream Deck die Aktion „System → Hotkey“ an. Weise Strg + Umschalt + 1 bis 8 zu und belege den entsprechenden Sound hier. " +
-            "Jeder Tastendruck setzt während der Aufnahme einen eigenen Clip auf die Soundeffektspur. Für Live-Monitoring nutze Kopfhörer.\n\n" +
-            "Strg + Umschalt + M setzt eine Kapitelmarke. Kapitel landen beim Export in MP3, M4A und MP4 (Spotify, Apple Podcasts, YouTube)." + extra);
     }
 
     public void Dispose()

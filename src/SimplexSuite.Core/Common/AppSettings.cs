@@ -27,6 +27,12 @@ public sealed class AppSettings
     public string? LastExportFolder { get; set; }
     public List<string> RecentFiles { get; set; } = new();
     public string FillerWords { get; set; } = "äh, ähm, äähm, öh, öhm, hm, hmm, mhm, ehm, uh, um, uhm, erm";
+    /// <summary>Optionaler KI-Anbieter für Zusammenfassungen und Namensvorschläge ("off" = keiner).</summary>
+    public string AiProvider { get; set; } = "off";
+    /// <summary>Gewähltes Modell je Anbieter.</summary>
+    public Dictionary<string, string> AiModels { get; set; } = new();
+    /// <summary>Nach dem Transkribieren Spuren, Aufnahmen und Kapitel automatisch benennen.</summary>
+    public bool AiAutoName { get; set; }
 
     private static readonly JsonSerializerOptions Options = new()
     {

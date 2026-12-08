@@ -12,16 +12,35 @@ public sealed partial class VideoPage
     private EpisodeMetadataEditor? CreateMetadataEditor()
     {
         if (_podcast == null || _store == null) return null;
-        var studio = App.MainWindow?.Studio;
         var episode = _podcast.Episode?.Clone() ?? new EpisodeMetadata { Artist = _podcast.Host };
         if (episode.Episode == null)
         {
-            // Nächste freie Folgennummer vorschlagen.
-            var numbers = _store.List().Where(p => p.Id != _podcast.Id).Select(p => p.EpisodeNumber ?? 0).ToArray();
+            // Nächste freie Folgennummer im selben Projekt vorschlagen.
+            var numbers = _store.List().Where(p => p.Id != _podcast.Id && p.ShowId == _podcast.ShowId).Select(p => p.EpisodeNumber ?? 0).ToArray();
             if (numbers.Any(n => n > 0)) episode.Episode = numbers.Max() + 1;
         }
-        return new EpisodeMetadataEditor(episode, studio?.Preferences.Show, _store.ProjectDirectory(_podcast.Id),
-            Path.Combine(_store.Root, "Sendung"), _podcast.Name);
+        var show = ShowOfEpisode;
+        return new EpisodeMetadataEditor(episode, ShowTemplate, _store.ProjectDirectory(_podcast.Id),
+            show != null ? _store.ShowDirectory(show.Id) : Path.Combine(_store.Root, "Sendung"), _podcast.Name);
+    }
+
+    /// <summary>Projekt (Sendung), zu dem die geöffnete Folge gehört.</summary>
+    private PodcastShow? ShowOfEpisode => App.MainWindow?.Studio.Preferences.ShowFor(_podcast?.ShowId);
+
+    /// <summary>Metadaten-Vorlage: die des Projekts, sonst die allgemeine Studio-Vorlage.</summary>
+    private EpisodeMetadata? ShowTemplate
+    {
+        get
+        {
+            if (ShowOfEpisode is { } show)
+            {
+                var template = show.Template.Clone();
+                if (string.IsNullOrWhiteSpace(template.Show)) template.Show = show.Name;
+                template.CoverPath ??= show.CoverPath;
+                return template;
+            }
+            return App.MainWindow?.Studio.Preferences.Show;
+        }
     }
 
     /// <summary>Speichert die Eingaben im Projekt (und auf Wunsch als Sendungsvorlage) und überträgt sie in den Export.</summary>
@@ -32,12 +51,17 @@ public sealed partial class VideoPage
         _podcast.Episode = editor.Result;
         if (editor.RememberForShow && studio != null)
         {
-            studio.Preferences.Show = editor.ShowTemplate(studio.Preferences.Show);
+            if (ShowOfEpisode is { } show)
+            {
+                show.Template = editor.ShowTemplate(show.Template);
+                show.CoverPath = show.Template.CoverPath ?? show.CoverPath;
+            }
+            else studio.Preferences.Show = editor.ShowTemplate(studio.Preferences.Show);
             studio.SaveStudioPreferences();
         }
         FlushManagedProject();
         if (settings == null) return;
-        var merged = _podcast.Episode.WithDefaults(studio?.Preferences.Show);
+        var merged = _podcast.Episode.WithDefaults(ShowTemplate);
         if (string.IsNullOrWhiteSpace(merged.Artist)) merged.Artist = _podcast.Host;
         settings.Title = null;
         settings.Artist = null;

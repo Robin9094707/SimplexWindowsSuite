@@ -192,6 +192,48 @@ internal sealed class PodcastCapture
         return result;
     }
 
+    /// <summary>Nimmt ein Mikrofon für den Mikrofon-Assistenten auf (48 kHz mono) und reicht die Samples weiter. Es wird nichts gespeichert.</summary>
+    public static async Task MeasureAsync(string deviceId, TimeSpan length, Action<float[]> sink,
+        IProgress<(float Peak, double Progress)>? progress, CancellationToken ct)
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        using var device = enumerator.GetDevice(deviceId);
+        using var capture = new WasapiCapture(device, false, 40) { WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(48000, 1) };
+        float peak = 0;
+        bool warm = false;
+        var gate = new object();
+        capture.DataAvailable += (_, e) =>
+        {
+            if (!Volatile.Read(ref warm)) return;
+            var samples = MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded - e.BytesRecorded % 4)).ToArray();
+            lock (gate)
+            {
+                foreach (var v in samples) peak = Math.Max(peak, Math.Abs(v));
+                sink(samples);
+            }
+        };
+        capture.StartRecording();
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            // Die ersten 300 ms verwerfen: viele Treiber liefern beim Start einen Knacks.
+            await Task.Delay(300, ct);
+            Volatile.Write(ref warm, true);
+            watch.Restart();
+            while (watch.Elapsed < length)
+            {
+                await Task.Delay(70, ct);
+                float current;
+                lock (gate) { current = peak; peak *= 0.6f; }
+                progress?.Report((current, Math.Min(1, watch.Elapsed / length)));
+            }
+        }
+        finally
+        {
+            try { capture.StopRecording(); } catch { }
+        }
+    }
+
     public static void KeepAwake(bool enable)
     {
         const uint continuous = 0x80000000;
@@ -494,8 +536,11 @@ internal sealed class SoundPlayback : IDisposable
         pair.Reader.Dispose();
     }
 
-    public void Dispose()
+    /// <summary>Hält alle gerade laufenden Sounds sofort an.</summary>
+    public void StopAll()
     {
         foreach (var item in _active.ToArray()) Release(item);
     }
+
+    public void Dispose() => StopAll();
 }

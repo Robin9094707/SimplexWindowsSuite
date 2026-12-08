@@ -11,7 +11,14 @@ public sealed class PodcastProject
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Host { get; set; } = "";
-    public Guid? FolderId { get; set; }
+    /// <summary>Sendung/Projekt, zu dem diese Folge gehört (z. B. „Lass mal quatschen“).</summary>
+    public Guid? ShowId { get; set; }
+    /// <summary>Position bei manueller Sortierung innerhalb der Sendung.</summary>
+    public int SortIndex { get; set; }
+    /// <summary>Zuletzt im Schnitt angezeigte Stelle – beim nächsten Öffnen geht es dort weiter.</summary>
+    public double EditorPlayhead { get; set; }
+    /// <summary>Zoom der Timeline (Pixel je Sekunde), 0 = automatisch.</summary>
+    public double EditorZoom { get; set; }
     public List<PodcastRecording> Recordings { get; set; } = new();
     public string? LiveLocalModel { get; set; }
     public string? FinalLocalModel { get; set; }
@@ -90,9 +97,16 @@ public sealed class PodcastProject
                 }
 
                 double end = clip.End;
+                double fullVolume = clip.Volume;
+                double? fullEnd = clip.EndVolume;
                 if (end > to)
                 {
                     var right = clip.CloneWithNewId();
+                    if (fullEnd != null)
+                    {
+                        right.Volume = clip.VolumeAt((to - clip.Start) / clip.Duration);
+                        right.EndVolume = fullEnd;
+                    }
                     right.In += (to - clip.Start) * clip.Speed;
                     right.Start = from;
                     right.Duration = end - to;
@@ -103,6 +117,7 @@ public sealed class PodcastProject
                 if (clip.Start >= from) track.Clips.Remove(clip);
                 else
                 {
+                    if (fullEnd != null) clip.EndVolume = fullVolume + (fullEnd.Value - fullVolume) * Math.Clamp((from - clip.Start) / clip.Duration, 0, 1);
                     clip.Duration = from - clip.Start;
                     clip.FadeOut = 0;
                     clip.AudioFadeOut = Math.Min(fade, clip.Duration / 3);
@@ -130,6 +145,8 @@ public sealed class PodcastProjects
     public string ProjectDirectory(Guid id) => Path.Combine(_root, "Projekte", id.ToString("N"));
     public string MediaDirectory(Guid id) => Directory.CreateDirectory(Path.Combine(ProjectDirectory(id), "Medien")).FullName;
     public string NewMedia(Guid id, string extension) => Path.Combine(MediaDirectory(id), Guid.NewGuid().ToString("N") + extension);
+    /// <summary>Ordner einer Sendung für Cover und Jingles.</summary>
+    public string ShowDirectory(Guid id) => Directory.CreateDirectory(Path.Combine(_root, "Sendungen", id.ToString("N"))).FullName;
     public string EffectsDirectory => Directory.CreateDirectory(Path.Combine(_root, "Sounds")).FullName;
     private string PreferencesPath => Path.Combine(_root, "Studio.json");
     private string ProjectPath(Guid id) => Path.Combine(ProjectDirectory(id), "Podcast.json");
@@ -209,8 +226,9 @@ public sealed class PodcastProjects
         }
         return new PodcastProjectInfo(id, Text(node, "Name") ?? "Podcast", Text(node, "Host") ?? "",
             node.GetProperty("Modified").GetDateTimeOffset(),
-            node.TryGetProperty("FolderId", out var group) && group.ValueKind == JsonValueKind.String && group.TryGetGuid(out var folderId) ? folderId : null)
+            node.TryGetProperty("ShowId", out var group) && group.ValueKind == JsonValueKind.String && group.TryGetGuid(out var showId) ? showId : null)
         {
+            SortIndex = node.TryGetProperty("SortIndex", out var order) && order.ValueKind == JsonValueKind.Number ? order.GetInt32() : 0,
             Duration = duration, Takes = takes, Clips = clips, Transcribed = transcribed, HasVideo = video,
             HasSummary = !string.IsNullOrWhiteSpace(Text(node, "SummaryMarkdown")),
             Speakers = speakers, CoverPath = cover != null && File.Exists(cover) ? cover : null,
@@ -311,8 +329,9 @@ public sealed class PodcastProjects
     }
 }
 
-public sealed record PodcastProjectInfo(Guid Id, string Name, string Host, DateTimeOffset Modified, Guid? FolderId = null)
+public sealed record PodcastProjectInfo(Guid Id, string Name, string Host, DateTimeOffset Modified, Guid? ShowId = null)
 {
+    public int SortIndex { get; init; }
     public double Duration { get; init; }
     public int Takes { get; init; }
     public int Clips { get; init; }
@@ -333,7 +352,10 @@ public sealed class PodcastPreferences
 {
     public Guid? LastProject { get; set; }
     public Guid? HostId { get; set; }
-    public List<PodcastFolder> Folders { get; set; } = new();
+    /// <summary>Sendungen (Projekte) mit ihren Folgen, Covern, Vorlagen und Jingles.</summary>
+    public List<PodcastShow> Shows { get; set; } = new();
+    /// <summary>Frei belegte Tastenkürzel. null = Standardbelegung.</summary>
+    public List<HotkeyBinding>? Hotkeys { get; set; }
     public List<HostProfile> Hosts { get; set; } = new();
     public List<SoundPad> Sounds { get; set; } = new();
     public string? Camera1 { get; set; }
@@ -351,6 +373,8 @@ public sealed class PodcastPreferences
     public int Countdown { get; set; } = 3;
     /// <summary>Sendungsvorlage: Podcastname, Cover, Genre … für alle neuen Exporte.</summary>
     public EpisodeMetadata Show { get; set; } = new();
+
+    public PodcastShow? ShowFor(Guid? id) => id == null ? null : Shows.FirstOrDefault(s => s.Id == id);
 
     [JsonIgnore] public HostProfile ActiveHost =>
         Hosts.FirstOrDefault(h => h.Id == HostId) ?? Hosts.First();
@@ -381,13 +405,30 @@ public sealed class SoundPad
     public double Duration { get; set; }
 }
 
-public sealed record PodcastFolder(Guid Id, string Name)
+/// <summary>Eine Sendung („Projekt“) mit beliebig vielen Folgen.</summary>
+public sealed class PodcastShow
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>Quadratisches Cover der Sendung (wird auch für Folgen ohne eigenes Cover genutzt).</summary>
+    public string? CoverPath { get; set; }
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Vorlage für die Metadaten aller Folgen dieser Sendung.</summary>
+    public EpisodeMetadata Template { get; set; } = new();
+    /// <summary>Intro und Outro, die automatisch in neue Folgen gesetzt werden.</summary>
+    public ShowJingles Jingles { get; set; } = new();
+    /// <summary>number, manual, modified oder name.</summary>
+    public string EpisodeOrder { get; set; } = "number";
     public override string ToString() => Name;
 }
 
 public sealed record RecordingMicrophone(string Speaker, string DeviceId, string Device, double Seconds);
-public sealed record PodcastRecording(Guid Id, double Seconds, IReadOnlyList<RecordingMicrophone> Microphones);
+public sealed record PodcastRecording(Guid Id, double Seconds, IReadOnlyList<RecordingMicrophone> Microphones)
+{
+    /// <summary>Optionaler Titel der Aufnahme (z. B. von der KI vorgeschlagen).</summary>
+    public string? Title { get; init; }
+}
 
 public sealed record RecordingTotal(string Name, int Takes, double Seconds);
 public sealed record PodcastStatistics(int Projects, int Takes, double Seconds,

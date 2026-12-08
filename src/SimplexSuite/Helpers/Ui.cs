@@ -76,6 +76,31 @@ public static class Ui
         return await ShowDialogAsync(d) == ContentDialogResult.Primary;
     }
 
+    /// <summary>
+    /// Sichere Löschabfrage: Der Löschen-Knopf wird erst aktiv, wenn das Bestätigungswort exakt eingetippt ist.
+    /// Optional mit zusätzlichem Inhalt (z. B. Auswahl, ob Folgen mitgelöscht werden).
+    /// </summary>
+    public static async Task<bool> ConfirmWithWordAsync(string title, string message, string word, string primary = "Endgültig löschen", UIElement? extra = null)
+    {
+        var box = new TextBox { Header = $"Tippe zur Bestätigung „{word}“ ein", PlaceholderText = word };
+        var panel = new StackPanel { Spacing = 12, MaxWidth = 460 };
+        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        if (extra != null) panel.Children.Add(extra);
+        panel.Children.Add(box);
+        var d = new ContentDialog
+        {
+            Title = title,
+            Content = panel,
+            PrimaryButtonText = primary,
+            CloseButtonText = "Abbrechen",
+            DefaultButton = ContentDialogButton.Close,
+            IsPrimaryButtonEnabled = false,
+        };
+        box.TextChanged += (_, _) => d.IsPrimaryButtonEnabled = string.Equals(box.Text.Trim(), word.Trim(), StringComparison.CurrentCultureIgnoreCase);
+        box.Loaded += (_, _) => box.Focus(FocusState.Programmatic);
+        return await ShowDialogAsync(d) == ContentDialogResult.Primary;
+    }
+
     public static async Task InfoAsync(string title, string message)
     {
         var d = new ContentDialog

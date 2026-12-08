@@ -245,6 +245,8 @@ internal static class TranscriptionJobs
             Persist();
             RaiseChanged();
             if (job.State == TranscriptionJobState.Done)
+                OnUi(() => App.MainWindow?.Editor?.AutoNameAfterTranscription(job.ProjectId));
+            if (job.State == TranscriptionJobState.Done)
                 OnUi(() => App.MainWindow?.Background.Notify("Transkription fertig",
                     $"„{job.ProjectName}“ · {job.Items.Count} {(job.Items.Count == 1 ? "Spur" : "Spuren")} · {TimeFormat.Format(job.TotalSeconds, false)}"));
         }

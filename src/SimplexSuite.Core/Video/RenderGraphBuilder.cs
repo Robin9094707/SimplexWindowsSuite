@@ -243,7 +243,13 @@ public static class RenderGraphBuilder
         };
         if (preset != null) f.Add(preset);
         double vol = Math.Max(0, c.Volume * t.Volume);
-        if (Math.Abs(vol - 1) > 1e-4) f.Add($"volume={F(vol)}");
+        if (c.EndVolume is double endVolume && Math.Abs(endVolume - c.Volume) > 1e-4 && c.Duration > 0.001)
+        {
+            // Gleichmäßiger Lautstärkeverlauf über den ganzen Clip (auch bei Vorschau ab der Mitte).
+            double last = Math.Max(0, endVolume * t.Volume);
+            f.Add($"volume='{F(vol)}+({F(last - vol)})*min(1,max(0,(t+{F(o)})/{F(c.Duration)}))':eval=frame");
+        }
+        else if (Math.Abs(vol - 1) > 1e-4) f.Add($"volume={F(vol)}");
         if (c.AudioFadeIn > o + 0.0001)
         {
             long length = Math.Max(1, (long)Math.Round(c.AudioFadeIn * 48000));

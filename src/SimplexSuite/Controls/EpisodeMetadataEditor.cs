@@ -43,8 +43,12 @@ public sealed class EpisodeMetadataEditor : UserControl
     private readonly Image _previewCover = new() { Width = 48, Height = 48, Stretch = Stretch.UniformToFill };
     private string? _cover;
 
-    public EpisodeMetadataEditor(EpisodeMetadata episode, EpisodeMetadata? show, string projectDirectory, string showDirectory, string fallbackTitle)
+    private readonly bool _showMode;
+
+    /// <param name="showMode">Bearbeitet die Vorlage einer ganzen Sendung: ohne Folgentitel und -nummer, Cover mit vollem Pfad.</param>
+    public EpisodeMetadataEditor(EpisodeMetadata episode, EpisodeMetadata? show, string projectDirectory, string showDirectory, string fallbackTitle, bool showMode = false)
     {
+        _showMode = showMode;
         _projectDirectory = projectDirectory;
         _showDirectory = showDirectory;
         _fallbackTitle = fallbackTitle;
@@ -135,6 +139,16 @@ public sealed class EpisodeMetadataEditor : UserControl
             },
         };
         Content = new StackPanel { Children = { _form, _cropPanel } };
+        if (showMode)
+        {
+            // Sendungsvorlage: folgenbezogene Felder ausblenden.
+            foreach (var element in _form.Children.OfType<FrameworkElement>().ToArray())
+                if (ReferenceEquals(element, _title) || element is Grid grid && grid.Children.Contains(_episode) || ReferenceEquals(element, _remember)
+                    || element is TextBlock { Text: "Folge" })
+                    element.Visibility = Visibility.Collapsed;
+            _description.Header = "Beschreibung der Sendung";
+            _remember.IsChecked = false;
+        }
 
         foreach (var box in new[] { _title, _show, _artist }) box.TextChanged += (_, _) => UpdatePreview();
         _episode.ValueChanged += (_, _) => UpdatePreview();
@@ -156,7 +170,7 @@ public sealed class EpisodeMetadataEditor : UserControl
         Year = _year.Text.Trim(), Description = _description.Text.Trim(),
         Copyright = _copyright.Text.Trim(), Publisher = _publisher.Text.Trim(), Website = _website.Text.Trim(),
         Language = "de",
-        CoverPath = _cover == null ? null : Relative(_cover),
+        CoverPath = _cover == null ? null : _showMode ? _cover : Relative(_cover),
     };
 
     /// <summary>Sendungsvorlage aus den aktuellen Eingaben (ohne folgenbezogene Felder).</summary>

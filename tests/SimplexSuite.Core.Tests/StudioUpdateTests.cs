@@ -25,13 +25,14 @@ public sealed class StudioUpdateTests
             legacy.AddMedia(mic2, "two.wav", "Gast", info, 0, "Gast", take);
             store.Save(legacy);
 
-            var episode = new PodcastProject { Name = "Neu", FolderId = folder };
+            var episode = new PodcastProject { Name = "Neu", ShowId = folder, SortIndex = 3 };
             episode.Recordings.Add(new PodcastRecording(Guid.NewGuid(), 55,
                 new[] { new RecordingMicrophone("Gast", "b", "USB-Mikrofon", 54) }));
             store.Save(episode);
 
-            Assert.Equal(folder, store.List().Single(e => e.Id == episode.Id).FolderId);
-            Assert.Null(store.List().Single(e => e.Id == legacy.Id).FolderId);
+            Assert.Equal(folder, store.List().Single(e => e.Id == episode.Id).ShowId);
+            Assert.Equal(3, store.List().Single(e => e.Id == episode.Id).SortIndex);
+            Assert.Null(store.List().Single(e => e.Id == legacy.Id).ShowId);
             var stats = PodcastStatistics.From(store.List().Select(e => store.Load(e.Id)));
             Assert.Equal(2, stats.Takes);
             Assert.Equal(95, stats.Seconds);

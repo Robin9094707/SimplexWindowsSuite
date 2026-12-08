@@ -1,4 +1,4 @@
-name: Podcast Studio · Windows Portable
+name: Podcast Studio · Windows (Setup & Portable)
 
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.5.$env:GITHUB_RUN_NUMBER" }
+          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.6.$env:GITHUB_RUN_NUMBER" }
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Ungültige Versionsnummer: $v" }
           "value=$v" >> $env:GITHUB_OUTPUT
 
@@ -84,11 +84,43 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Portable-Launcher konnte nicht gebaut werden" }
           Copy-Item packages/launcher/LassMalQuatschen-Portable.exe "artifacts/$base.exe"
 
+      - name: Installer bauen (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Find-Iscc { @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Host
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw "Inno Setup ist nicht verfügbar" }
+          $launcher = (Resolve-Path packages/launcher/LassMalQuatschen-Portable.exe).Path
+          $output = (Resolve-Path artifacts).Path
+          & $iscc /Q "/DAppVersion=${{ steps.version.outputs.value }}" "/DSourceExe=$launcher" "/DOutputDir=$output" installer/LassMalQuatschen.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer konnte nicht gebaut werden" }
+          Get-ChildItem artifacts | Format-Table Name, Length | Out-Host
+
+      - name: Installer-Test (stille Installation und Deinstallation)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem artifacts -Filter "LassMalQuatschen-Setup-*.exe" | Select-Object -First 1).FullName
+          if (-not $setup) { throw "Setup.exe fehlt" }
+          $install = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installation fehlgeschlagen: $($install.ExitCode)" }
+          $target = Join-Path $env:LOCALAPPDATA "Programs/LassMalQuatschen/LassMalQuatschen-Portable.exe"
+          if (-not (Test-Path $target)) { throw "Installierte App nicht gefunden: $target" }
+          $uninstaller = Get-ChildItem (Split-Path $target) -Filter "unins*.exe" | Select-Object -First 1
+          if (-not $uninstaller) { throw "Deinstallationsprogramm fehlt" }
+          $remove = Start-Process $uninstaller.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($remove.ExitCode -ne 0) { throw "Deinstallation fehlgeschlagen: $($remove.ExitCode)" }
+
       - name: Portable- und Starttest
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = (Get-ChildItem artifacts -Filter "*.exe" | Select-Object -First 1).FullName
+          $exe = (Get-ChildItem artifacts -Filter "LassMalQuatschen-Portable-*.exe" | Select-Object -First 1).FullName
           $check = Start-Process $exe -ArgumentList "--portable-check" -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Entpacken der Portable-EXE fehlgeschlagen: $($check.ExitCode)" }
           $portablePath = Join-Path $env:LOCALAPPDATA "LassMalQuatschen/Portable"

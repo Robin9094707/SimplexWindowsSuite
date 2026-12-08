@@ -99,6 +99,13 @@
                     <Button Content="Durchsuchen" Click="BrowseFfmpeg_Click" />
                 </StackPanel>
             </toolkit:SettingsCard>
+            <TextBlock Text="KI-Assistent (optional, meist kostenlos)" Style="{StaticResource SectionHeaderStyle}" />
+            <toolkit:SettingsCard Header="Sprach-KI" Description="Gemini, Groq, Mistral, OpenRouter und Cerebras haben kostenlose Tarife, Ollama läuft lokal. Für Zusammenfassungen, Namen von Spuren, Aufnahmen und Kapiteln sowie Titelvorschläge.">
+                <StackPanel Spacing="6" MinWidth="230">
+                    <TextBlock x:Name="AiState" TextWrapping="Wrap" />
+                    <Button Content="Einrichten …" Click="AiSetup_Click" />
+                </StackPanel>
+            </toolkit:SettingsCard>
             <TextBlock Text="OpenAI (optional)" Style="{StaticResource SectionHeaderStyle}" />
             <toolkit:SettingsCard Header="API-Schlüssel" Description="Nur Folgen mit aktivierter OpenAI-Option können diese Verbindung verwenden.">
                 <StackPanel Spacing="6">

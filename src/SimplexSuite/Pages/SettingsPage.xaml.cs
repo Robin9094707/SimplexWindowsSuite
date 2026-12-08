@@ -339,8 +339,35 @@ public sealed partial class SettingsPage : Page
         FfmpegBox_LostFocus(sender, e);
     }
 
+    private void RefreshAi()
+    {
+        var provider = PodcastAiService.Current;
+        AiState.Text = provider == null ? "Aus"
+            : PodcastAiService.IsReady ? $"{provider.Name} · {PodcastAiService.Model(provider)}"
+            : $"{provider.Name} · noch nicht vollständig eingerichtet";
+    }
+
+    private async void AiSetup_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new Controls.AiSetupPanel();
+        var dialog = new ContentDialog
+        {
+            Title = "KI-Assistent einrichten",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 560, Padding = new Thickness(0, 0, 12, 0) },
+            PrimaryButtonText = "Speichern", CloseButtonText = "Abbrechen", DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await Ui.ShowDialogAsync(dialog) == ContentDialogResult.Primary)
+        {
+            try { panel.Save(); }
+            catch (Exception ex) { Ui.Error("KI-Einstellungen", ex); }
+        }
+        RefreshAi();
+        RefreshCloudKey();
+    }
+
     private void RefreshCloudKey()
     {
+        RefreshAi();
         CloudKeyState.Text = OpenAiKey.Exists ? "Schlüssel im Windows-Benutzerkonto gespeichert" : "Kein Schlüssel gespeichert";
         CloudKeyDelete.IsEnabled = OpenAiKey.Exists;
     }

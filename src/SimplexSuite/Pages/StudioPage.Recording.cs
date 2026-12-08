@@ -196,3 +196,37 @@ public sealed partial class StudioPage
         }
     }
 }
+
+public sealed partial class StudioPage
+{
+    /// <summary>Gründlicher Mikrofontest mit Note und Tipps (nichts wird gespeichert).</summary>
+    private async void MicAssistant_Click(object sender, RoutedEventArgs e)
+    {
+        if (Recording || Busy || _checkingLevels) return;
+        var mics = _settings.ActiveHost.Mics.Select((mic, i) => (Slot: i, Name: mic.Name, DeviceId: mic.DeviceId))
+            .Where(m => m.DeviceId != null).Select(m => (m.Slot, m.Name, DeviceId: m.DeviceId!)).ToArray();
+        if (mics.Length == 0)
+        {
+            await Ui.InfoAsync("Mikrofon-Assistent", "Wähle zuerst mindestens ein Mikrofon aus.");
+            return;
+        }
+        _checkingLevels = true;
+        UpdateControls();
+        try
+        {
+            using var view = new Controls.MicrophoneAssistantView(mics);
+            await Ui.ShowDialogAsync(new ContentDialog
+            {
+                Title = "Mikrofon-Assistent",
+                Content = new ScrollViewer { Content = view, MaxHeight = 600, Padding = new Thickness(0, 0, 12, 0) },
+                CloseButtonText = "Fertig",
+            });
+        }
+        catch (Exception ex) { Ui.Error("Mikrofon-Assistent", ex); }
+        finally
+        {
+            _checkingLevels = false;
+            UpdateControls();
+        }
+    }
+}

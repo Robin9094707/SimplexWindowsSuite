@@ -202,6 +202,8 @@ public sealed partial class VideoPage
         PodcastMarkdown.Render(formatted, project.SummaryMarkdown ?? "Für diese Folge ist noch keine Zusammenfassung gespeichert.");
         var actions = new ComboBox { Header = "Aktion", HorizontalAlignment = HorizontalAlignment.Stretch };
         actions.Items.Add(AppSettings.Current.LocalSummaryModel is { Length: > 0 } model ? $"Lokal · {model}" : "Lokal · wichtige Wortbeiträge");
+        string? aiAction = PodcastAiService.IsReady ? $"KI · {PodcastAiService.Current!.Name}" : null;
+        if (aiAction != null) actions.Items.Add(aiAction);
         if (project.CloudEnabled) actions.Items.Add("Mit OpenAI zusammenfassen");
         if (project.SummaryMarkdown != null) actions.Items.Add("Gespeicherte Zusammenfassung exportieren");
         actions.SelectedIndex = 0;
@@ -227,11 +229,14 @@ public sealed partial class VideoPage
             return;
         }
         bool cloud = actions.SelectedItem is "Mit OpenAI zusammenfassen";
+        bool ai = aiAction != null && Equals(actions.SelectedItem, aiAction);
         if (cloud && !await Ui.ConfirmAsync("Transkript an OpenAI senden?",
             "OpenAI erhält den Text mit Sprecherbezeichnungen und Zeitmarken.", "Zusammenfassen")) return;
+        var lines = _overviewLines;
         await RunBusyAsync("Podcast wird zusammengefasst", async (progress, ct) =>
         {
-            var next = cloud ? await PodcastOpenAi.SummarizeAsync(OpenAiKey.Require(), entries, ct)
+            var next = ai ? await PodcastAiService.SummarizeAsync(lines, entries, ct)
+                : cloud ? await PodcastOpenAi.SummarizeAsync(OpenAiKey.Require(), entries, ct)
                 : await LocalPodcastSummary.SummarizeAsync(entries, ct);
             var previous = project.SummaryMarkdown;
             project.SummaryMarkdown = next;

@@ -91,6 +91,8 @@ public sealed class Clip
 
     // Audio
     public double Volume { get; set; } = 1;
+    /// <summary>Lautstärke am Clipende für einen gleichmäßigen Verlauf (z. B. Jingle unter die Stimme absenken). null = konstant.</summary>
+    public double? EndVolume { get; set; }
     public string? SoundPreset { get; set; }
     public double AudioFadeIn { get; set; }
     public double AudioFadeOut { get; set; }
@@ -117,6 +119,20 @@ public sealed class Clip
     public double TextX { get; set; } = 0.5;
     public double TextY { get; set; } = 0.5;
     public double LineSpacing { get; set; }
+
+    /// <summary>Lautstärke an einer Stelle des Clips (0 = Anfang, 1 = Ende).</summary>
+    public double VolumeAt(double fraction) =>
+        EndVolume is double end ? Volume + (end - Volume) * Math.Clamp(fraction, 0, 1) : Volume;
+
+    /// <summary>Teilt einen Lautstärkeverlauf auf zwei Hälften auf (linker Clip endet, rechter beginnt bei <paramref name="fraction"/>).</summary>
+    public void SplitVolume(Clip right, double fraction)
+    {
+        if (EndVolume is not double end) return;
+        double middle = VolumeAt(fraction);
+        right.Volume = middle;
+        right.EndVolume = end;
+        EndVolume = middle;
+    }
 
     public Clip CloneWithNewId()
     {
@@ -146,6 +162,8 @@ public sealed class VideoProject
     public List<Track> Tracks { get; set; } = new();
     /// <summary>Kapitelmarken (Zeit in der Timeline). Werden beim Export als MP3/M4A/MP4-Kapitel geschrieben.</summary>
     public List<TimelineMarker> Markers { get; set; } = new();
+    /// <summary>Wie weit die Aufnahmen für das Intro nach hinten geschoben wurden (gehört zur Timeline, damit Rückgängig passt).</summary>
+    public double JingleShift { get; set; }
 
     [JsonIgnore] public double Duration => Tracks.SelectMany(t => t.Clips).Select(c => c.End).DefaultIfEmpty(0).Max();
 
@@ -200,6 +218,7 @@ public sealed class VideoProject
         right.In = clip.In + leftDur * clip.Speed;
         right.Duration = clip.Duration - leftDur;
         right.FadeIn = 0; right.AudioFadeIn = 0;
+        clip.SplitVolume(right, leftDur / clip.Duration);
         clip.Duration = leftDur;
         clip.FadeOut = 0; clip.AudioFadeOut = 0;
         track.Clips.Add(right);

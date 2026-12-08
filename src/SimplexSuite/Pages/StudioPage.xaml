@@ -53,10 +53,10 @@
             <Border x:Name="ProjectCard" Style="{StaticResource CardBorderStyle}" Padding="16">
                 <StackPanel Spacing="14">
                     <StackPanel x:Name="ProjectControls" Spacing="10">
-                        <TextBlock Text="Podcast-Projekt" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock Text="Projekt &amp; Folge" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <CommandBar IsDynamicOverflowEnabled="True" DefaultLabelPosition="Right" HorizontalAlignment="Stretch">
-                            <AppBarButton Icon="Add" Label="Neues Projekt" Click="Create_Click" />
-                            <AppBarButton Label="Neuer Ordner" Click="CreateFolder_Click"><AppBarButton.Icon><FontIcon Glyph="&#xE8F4;" /></AppBarButton.Icon></AppBarButton>
+                            <AppBarButton Icon="Add" Label="Neue Folge" Click="Create_Click" />
+                            <AppBarButton Label="Neues Projekt" Click="CreateShow_Click" ToolTipService.ToolTip="Projekt (Sendung) anlegen, z. B. „Lass mal quatschen Podcast“ – darunter liegen die Folgen"><AppBarButton.Icon><FontIcon Glyph="&#xE8F4;" /></AppBarButton.Icon></AppBarButton>
                             <AppBarButton Icon="List" Label="Statistik" Click="Statistics_Click" />
                             <AppBarButton Icon="Import" Label="OBS-Datei importieren" Click="Import_Click" />
                             <AppBarButton Icon="OpenLocal" Label="Projektordner" Click="Folder_Click" />
@@ -64,12 +64,13 @@
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <ComboBox x:Name="FolderBox" HorizontalAlignment="Stretch" SelectionChanged="FolderFilter_Changed"
-                                      AutomationProperties.Name="Projektordner filtern" />
-                            <Button x:Name="RenameFolderButton" Grid.Column="1" Content="Ordner umbenennen" Click="RenameFolder_Click" />
+                                      AutomationProperties.Name="Projekt (Sendung) wählen" />
+                            <Button x:Name="RenameFolderButton" Grid.Column="1" Content="Projekt bearbeiten …" Click="RenameFolder_Click"
+                                    ToolTipService.ToolTip="Name, Cover, Metadaten-Vorlage sowie Intro- und Outro-Jingles des Projekts" />
                         </Grid>
                         <ListView x:Name="ProjectBox" MinHeight="52" MaxHeight="176" SelectionMode="Single"
                                   AutomationProperties.Name="Podcast-Projekte" SelectionChanged="Project_Changed" />
-                        <TextBlock x:Name="ProjectListEmpty" Text="In diesem Ordner gibt es noch keine Folgen."
+                        <TextBlock x:Name="ProjectListEmpty" Text="In diesem Projekt gibt es noch keine Folgen."
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock x:Name="ProjectDetails" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button x:Name="SpeechSettings" Content="Transkription &amp; OpenAI für dieses Projekt" Click="SpeechSettings_Click" />
@@ -106,6 +107,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ComboBox x:Name="BitDepthBox" Header="Aufnahmeformat" HorizontalAlignment="Stretch" SelectionChanged="Options_Changed">
                                 <ComboBoxItem Content="Studio · 24 Bit / 48 kHz" />
@@ -121,6 +123,13 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE9D9;" FontSize="14" />
                                     <TextBlock Text="Soundcheck" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="MicAssistantButton" Grid.Column="3" VerticalAlignment="Bottom" Click="MicAssistant_Click"
+                                    ToolTipService.ToolTip="Mikrofon-Assistent: prüft Rauschen, Brummen, Pegel, Übersteuerung und Klang gründlich">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE720;" FontSize="14" />
+                                    <TextBlock Text="Mikrofon-Assistent" />
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -154,8 +163,15 @@
                 <StackPanel Spacing="12">
                     <Grid>
                         <TextBlock Text="Soundboard" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <Button HorizontalAlignment="Right" Content="Stream Deck einrichten" Click="Hotkeys_Click" />
+                        <Button HorizontalAlignment="Right" Click="Hotkeys_Click"
+                                ToolTipService.ToolTip="Tastenkürzel für Sounds, Jingles, Kapitelmarken und Stummschalten festlegen – auch fürs Stream Deck">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE765;" FontSize="14" />
+                                <TextBlock Text="Tastenkürzel …" />
+                            </StackPanel>
+                        </Button>
                     </Grid>
+                    <TextBlock x:Name="HotkeySummary" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <CheckBox x:Name="MonitorBox" Content="Sounds live über Kopfhörer abhören" Click="Options_Changed" />
                     <Grid x:Name="SoundGrid" RowSpacing="8" ColumnSpacing="12" />
                 </StackPanel>
