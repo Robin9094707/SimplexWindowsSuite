@@ -1,0 +1,76 @@
+name: GitHub aufräumen
+
+# Manuell starten: Actions → „GitHub aufräumen“ → Run workflow.
+# Behält das neueste Release (das holt sich der Updater in der App) und den Standard-Branch.
+on:
+  workflow_dispatch:
+    inputs:
+      releases:
+        description: "Alte Releases samt Tags löschen (das neueste bleibt)"
+        type: boolean
+        default: true
+      branches:
+        description: "Branches löschen, die vollständig im Standard-Branch enthalten sind"
+        type: boolean
+        default: true
+      runs:
+        description: "Alte Workflow-Läufe und Build-Artefakte löschen"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      DEFAULT: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Alte Releases und Tags
+        if: inputs.releases
+        run: |
+          latest=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          echo "Behalte $latest"
+          gh api "repos/$REPO/releases?per_page=100" --jq '.[].tag_name' | while read -r tag; do
+            [ "$tag" = "$latest" ] && continue
+            echo "Lösche Release $tag"
+            gh release delete "$tag" --repo "$REPO" --yes --cleanup-tag
+          done
+          # Tags ohne Release (außer dem aktuellen) ebenfalls entfernen
+          gh api "repos/$REPO/tags?per_page=100" --jq '.[].name' | while read -r tag; do
+            [ "$tag" = "$latest" ] && continue
+            echo "Lösche Tag $tag"
+            gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" || true
+          done
+
+      - name: Zusammengeführte Branches
+        if: inputs.branches
+        run: |
+          gh api "repos/$REPO/branches?per_page=100" --jq '.[].name' | while read -r branch; do
+            [ "$branch" = "$DEFAULT" ] && continue
+            ahead=$(gh api "repos/$REPO/compare/$DEFAULT...$branch" --jq .ahead_by)
+            if [ "$ahead" = "0" ]; then
+              echo "Lösche $branch (vollständig enthalten)"
+              gh api -X DELETE "repos/$REPO/git/refs/heads/$branch"
+            else
+              echo "Behalte $branch ($ahead eigene Commits)"
+            fi
+          done
+
+      - name: Alte Läufe und Artefakte
+        if: inputs.runs
+        run: |
+          gh api "repos/$REPO/actions/artifacts?per_page=100" --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || true
+          done
+          keep=$(gh api "repos/$REPO/actions/runs?branch=$DEFAULT&status=success&per_page=1" --jq '.workflow_runs[0].id')
+          # Seite 1 immer neu abrufen, weil gelöschte Läufe die Seiten verschieben.
+          for round in $(seq 1 30); do
+            ids=$(gh api "repos/$REPO/actions/runs?status=completed&per_page=100" --jq '.workflow_runs[].id' | grep -vx -e "$keep" -e "${{ github.run_id }}" || true)
+            [ -z "$ids" ] && break
+            for id in $ids; do gh api -X DELETE "repos/$REPO/actions/runs/$id" || true; done
+          done
