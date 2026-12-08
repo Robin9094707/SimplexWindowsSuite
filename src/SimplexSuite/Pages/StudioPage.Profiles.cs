@@ -128,7 +128,7 @@ public sealed partial class StudioPage
     internal PodcastShow CreateShowQuick(string name, string description, string? cover)
     {
         var show = new PodcastShow { Name = name.Trim(), Description = description.Trim() };
-        show.Template.Podcast = show.Name;
+        show.Template.Show = show.Name;
         if (!string.IsNullOrEmpty(cover) && File.Exists(cover))
         {
             var directory = Directory.CreateDirectory(Store.ShowDirectory(show.Id)).FullName;
